@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Globe, Link2, Smartphone } from 'lucide-react';
+import { Check, Copy, ExternalLink, Globe, Link2, Smartphone } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 
@@ -20,11 +21,24 @@ export const LoginPage: React.FC = () => {
   const [selectedBranchId, setSelectedBranchId] = useState('all');
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const selectedUser = users.find((u) => u.id === selectedUserId) ?? users[0];
 
   const isUnauthorizedDomain = authError?.includes('unauthorized-domain');
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
+  const handleCopyHost = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedHost(true);
+      setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      setCopiedHost(false);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setAuthError(null);
@@ -125,19 +139,34 @@ export const LoginPage: React.FC = () => {
             <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
               <p className="font-medium">{authError}</p>
               {isUnauthorizedDomain && currentHost && (
-                <div className="space-y-1.5 border-t border-red-200/80 pt-2 text-[11px] text-red-900">
+                <div className="space-y-2 border-t border-red-200/80 pt-2 text-[11px] text-red-900">
                   <p>
                     {language === 'am'
-                      ? 'ይህን ዶሜይን Firebase Console → Authentication → Settings → Authorized domains ውስጥ ያክሉ:'
+                      ? 'ይህን ዶሜይን Firebase Console → Authentication → Settings → Authorized domains ውስጥ ያክሉ፦'
                       : 'Add this domain under Firebase Console → Authentication → Settings → Authorized domains:'}
                   </p>
-                  <input
-                    type="text"
-                    readOnly
-                    value={currentHost}
-                    onFocus={(e) => e.currentTarget.select()}
-                    className="w-full rounded border border-red-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900"
-                  />
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 select-all break-all rounded border border-red-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900">
+                      {currentHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyHost}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-red-300 bg-white px-2.5 py-1.5 font-medium text-red-900 hover:bg-red-100"
+                    >
+                      {copiedHost ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedHost ? (language === 'am' ? 'ተቀድቷል' : 'Copied') : language === 'am' ? 'ቅዳ' : 'Copy'}
+                    </button>
+                  </div>
+                  <a
+                    href={firebaseAuthSettingsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-blue-700 underline hover:text-blue-800"
+                  >
+                    {language === 'am' ? 'Firebase Authorized domains ክፈት' : 'Open Firebase Authorized domains'}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
               )}
             </div>
