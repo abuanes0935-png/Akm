@@ -1,33 +1,73 @@
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
-import type { TrackingType } from '../types/shop';
+import type { Category, TrackingType } from '../types/shop';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const CategoriesPage: React.FC = () => {
-  const { language, categories, products, addCategory } = useShopStore();
+  const { language, categories, products, addCategory, updateCategory, deleteCategory } =
+    useShopStore();
   const t = translations[language];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [nameEn, setNameEn] = useState('');
   const [nameAm, setNameAm] = useState('');
   const [trackingType, setTrackingType] = useState<TrackingType>('quantity');
   const [description, setDescription] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingCategory(null);
+    setNameEn('');
+    setNameAm('');
+    setTrackingType('quantity');
+    setDescription('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (cat: Category) => {
+    setEditingCategory(cat);
+    setNameEn(cat.nameEn);
+    setNameAm(cat.nameAm);
+    setTrackingType(cat.trackingType);
+    setDescription(cat.description);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameEn.trim()) return;
-    addCategory({
+    const payload = {
       nameEn: nameEn.trim(),
       nameAm: nameAm.trim() || nameEn.trim(),
       trackingType,
       description: description.trim(),
-    });
+    };
+    if (editingCategory) {
+      await updateCategory(editingCategory.id, payload);
+    } else {
+      await addCategory(payload);
+    }
+    setEditingCategory(null);
     setNameEn('');
     setNameAm('');
     setDescription('');
     setModalOpen(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingCategory) return;
+    setIsDeleting(true);
+    try {
+      await deleteCategory(deletingCategory.id);
+      setDeletingCategory(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -39,7 +79,7 @@ export const CategoriesPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -57,6 +97,7 @@ export const CategoriesPage: React.FC = () => {
                 <th className="px-5 py-3">{t.products.trackingMode}</th>
                 <th className="px-5 py-3">Description</th>
                 <th className="px-5 py-3 text-right">Products</th>
+                <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -75,6 +116,28 @@ export const CategoriesPage: React.FC = () => {
                     <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                       {count}
                     </td>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(cat)}
+                          aria-label={`${t.common.edit} ${cat.nameEn}`}
+                          title={t.common.edit}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingCategory(cat)}
+                          aria-label={`${t.common.delete} ${cat.nameEn}`}
+                          title={t.common.delete}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -83,8 +146,15 @@ export const CategoriesPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={`${t.common.add} ${t.pages.categories}`}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingCategory(null);
+        }}
+        title={`${editingCategory ? t.common.edit : t.common.add} ${t.pages.categories}`}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Name (English)</label>
             <input
@@ -127,7 +197,10 @@ export const CategoriesPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingCategory(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -141,6 +214,15 @@ export const CategoriesPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingCategory)}
+        language={language}
+        itemName={deletingCategory ? `${deletingCategory.nameEn} (${deletingCategory.nameAm})` : undefined}
+        loading={isDeleting}
+        onCancel={() => setDeletingCategory(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

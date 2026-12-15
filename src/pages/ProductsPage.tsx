@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Smartphone } from 'lucide-react';
+import { Pencil, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { formatETB, isValidImei } from '../utils/formatters';
-import type { TrackingType } from '../types/shop';
+import type { Product, TrackingType } from '../types/shop';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ProductImage } from '../components/ui/ProductImage';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 import { EmptyState } from '../components/ui/EmptyState';
 
 const PRESET_PRODUCT_IMAGES = [
@@ -33,6 +34,8 @@ export const ProductsPage: React.FC = () => {
     activeBranchId,
     getProductStock,
     addProduct,
+    updateProduct,
+    deleteProduct,
     addBrand,
     addCategory,
     addBranch,
@@ -51,6 +54,9 @@ export const ProductsPage: React.FC = () => {
   const [brandFilter, setBrandFilter] = useState('all');
   const [trackingFilter, setTrackingFilter] = useState<'all' | TrackingType>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -174,8 +180,79 @@ export const ProductsPage: React.FC = () => {
   };
 
   const openModal = () => {
+    setEditingProduct(null);
     setFormError(null);
+    setUseNewBrand(brands.length === 0);
+    setUseNewCategory(categories.length === 0);
+    setUseNewBranch(branches.length === 0);
+    setImeiEntries([]);
+    const defaultCategory = categories[0];
+    setForm({
+      branchId:
+        activeBranchId !== 'all' && branches.some((b) => b.id === activeBranchId)
+          ? activeBranchId
+          : branches[0]?.id ?? '',
+      name: '',
+      sku: '',
+      brandId: brands[0]?.id ?? '',
+      categoryId: defaultCategory?.id ?? '',
+      model: '',
+      color: '',
+      ram: '8GB',
+      storage: '256GB',
+      purchasePrice: '',
+      sellingPrice: '',
+      barcode: '',
+      imageUrl: PRESET_PRODUCT_IMAGES[0].url,
+      trackingType: (defaultCategory?.trackingType ?? 'imei') as TrackingType,
+      stockQuantity: '0',
+      lowStockThreshold: '2',
+      dualSim: true,
+    });
     setModalOpen(true);
+  };
+
+  const openEditModal = (product: Product) => {
+    setEditingProduct(product);
+    setFormError(null);
+    setUseNewBrand(false);
+    setUseNewCategory(false);
+    setUseNewBranch(false);
+    setNewBrandName('');
+    setNewCategoryName('');
+    setNewBranchName('');
+    setImeiEntries([]);
+    setForm({
+      branchId: product.branchId,
+      name: product.name,
+      sku: product.sku,
+      brandId: product.brandId,
+      categoryId: product.categoryId,
+      model: product.model === '-' ? '' : product.model,
+      color: product.color === '-' ? '' : product.color,
+      ram: product.ram === '-' ? '8GB' : product.ram,
+      storage: product.storage === '-' ? '256GB' : product.storage,
+      purchasePrice: String(product.purchasePrice),
+      sellingPrice: String(product.sellingPrice),
+      barcode: product.barcode,
+      imageUrl: product.imageUrl || PRESET_PRODUCT_IMAGES[0].url,
+      trackingType: product.trackingType,
+      stockQuantity: String(product.stockQuantity),
+      lowStockThreshold: String(product.lowStockThreshold),
+      dualSim: product.dualSim,
+    });
+    setModalOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingProduct) return;
+    setIsDeleting(true);
+    try {
+      await deleteProduct(deletingProduct.id);
+      setDeletingProduct(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -191,7 +268,13 @@ export const ProductsPage: React.FC = () => {
       return;
     }
 
-    if (products.some((p) => p.sku.toLowerCase() === form.sku.trim().toLowerCase())) {
+    if (
+      products.some(
+        (p) =>
+          p.id !== editingProduct?.id &&
+          p.sku.toLowerCase() === form.sku.trim().toLowerCase()
+      )
+    ) {
       setFormError(
         language === 'am'
           ? 'ይህ SKU መለያ ቀድሞ ተመዝግቧል።'
@@ -236,8 +319,8 @@ export const ProductsPage: React.FC = () => {
       return;
     }
 
-    // Validate IMEI entries up front if smartphone quantity > 0
-    if (form.trackingType === 'imei' && imeiEntries.length > 0) {
+    // Validate IMEI entries up front if creating a new smartphone with quantity > 0
+    if (!editingProduct && form.trackingType === 'imei' && imeiEntries.length > 0) {
       const batchImeis = new Set<string>();
       for (let i = 0; i < imeiEntries.length; i++) {
         const { imei1, imei2 } = imeiEntries[i];
@@ -333,6 +416,41 @@ export const ProductsPage: React.FC = () => {
           });
           resolvedBranchId = createdBranch.id;
         }
+      }
+
+      if (editingProduct) {
+        const res = await updateProduct(editingProduct.id, {
+          branchId: resolvedBranchId,
+          name: form.name,
+          sku: form.sku,
+          brandId: resolvedBrandId,
+          categoryId: resolvedCategoryId,
+          model: form.model,
+          color: form.color,
+          ram: form.trackingType === 'imei' ? form.ram : '-',
+          storage: form.trackingType === 'imei' ? form.storage : '-',
+          purchasePrice: Number(form.purchasePrice) || 0,
+          sellingPrice: Number(form.sellingPrice) || 0,
+          barcode: form.barcode,
+          imageUrl: form.imageUrl,
+          stockQuantity:
+            form.trackingType === 'quantity' ? Math.max(0, Number(form.stockQuantity) || 0) : 0,
+          lowStockThreshold: Number(form.lowStockThreshold) || 2,
+          dualSim: form.trackingType === 'imei' ? form.dualSim : false,
+        });
+
+        if (!res.ok || !res.product) {
+          setFormError(res.error ?? 'Could not update product.');
+          return;
+        }
+
+        const unitProfit = (res.product.sellingPrice || 0) - (res.product.purchasePrice || 0);
+        setModalOpen(false);
+        setEditingProduct(null);
+        setSaveNotice(
+          `${res.product.name} — ${pt.demoSaveNotice} (${pt.margin}: ${formatETB(unitProfit, language)})`
+        );
+        return;
       }
 
       const res = await addProduct({
@@ -567,7 +685,8 @@ export const ProductsPage: React.FC = () => {
                   <th className="px-4 py-3 text-right">{pt.purchasePrice}</th>
                   <th className="px-4 py-3 text-right">{pt.sellingPrice}</th>
                   <th className="px-4 py-3 text-right">{pt.margin}</th>
-                  <th className="px-5 py-3 text-right">{pt.stock}</th>
+                  <th className="px-4 py-3 text-right">{pt.stock}</th>
+                  <th className="px-5 py-3 text-right">{t.common.actions}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -635,10 +754,32 @@ export const ProductsPage: React.FC = () => {
                           );
                         })()}
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
                         <span className={lowStock ? 'text-amber-700' : 'text-emerald-700'}>
                           {stock} {lowStock ? '· Low' : ''}
                         </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(product)}
+                            aria-label={`${t.common.edit} ${product.name}`}
+                            title={t.common.edit}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingProduct(product)}
+                            aria-label={`${t.common.delete} ${product.name}`}
+                            title={t.common.delete}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -649,11 +790,14 @@ export const ProductsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Register Product Modal */}
+      {/* Register / Edit Product Modal */}
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={pt.addProduct}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingProduct(null);
+        }}
+        title={editingProduct ? pt.editProduct : pt.addProduct}
         subtitle={pt.subtitle}
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -800,9 +944,10 @@ export const ProductsPage: React.FC = () => {
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">{pt.trackingMode}</label>
               <select
+                disabled={Boolean(editingProduct)}
                 value={form.trackingType}
                 onChange={(e) => setForm({ ...form, trackingType: e.target.value as TrackingType })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
               >
                 <option value="imei">{pt.imeiTracked}</option>
                 <option value="quantity">{pt.quantityTracked}</option>
@@ -872,23 +1017,25 @@ export const ProductsPage: React.FC = () => {
               </>
             )}
 
-            {/* Quantity input ALWAYS visible in both IMEI and Quantity modes */}
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                {form.trackingType === 'imei' ? pt.quantityLabel : pt.initialQuantity}
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={form.trackingType === 'imei' ? 20 : undefined}
-                value={form.stockQuantity}
-                onChange={(e) => setForm({ ...form, stockQuantity: e.target.value })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-blue-600 focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                {form.trackingType === 'imei' ? pt.imeiUnitsCountHint : pt.quantityStockHint}
-              </p>
-            </div>
+            {/* Quantity input (hidden when editing an IMEI-tracked phone, which manages units in IMEI page) */}
+            {(!editingProduct || form.trackingType === 'quantity') && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  {form.trackingType === 'imei' ? pt.quantityLabel : pt.initialQuantity}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={form.trackingType === 'imei' ? 20 : undefined}
+                  value={form.stockQuantity}
+                  onChange={(e) => setForm({ ...form, stockQuantity: e.target.value })}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-blue-600 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {form.trackingType === 'imei' ? pt.imeiUnitsCountHint : pt.quantityStockHint}
+                </p>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -917,7 +1064,7 @@ export const ProductsPage: React.FC = () => {
               </div>
             )}
 
-            {form.trackingType === 'imei' && imeiEntries.length > 0 && (
+            {!editingProduct && form.trackingType === 'imei' && imeiEntries.length > 0 && (
               <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 sm:col-span-2">
                 <p className="text-xs font-semibold text-slate-800">
                   {language === 'am'
@@ -1068,7 +1215,10 @@ export const ProductsPage: React.FC = () => {
           <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingProduct(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               {pt.cancel}
@@ -1083,6 +1233,15 @@ export const ProductsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingProduct)}
+        language={language}
+        itemName={deletingProduct ? `${deletingProduct.name} (${deletingProduct.sku})` : undefined}
+        loading={isDeleting}
+        onCancel={() => setDeletingProduct(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

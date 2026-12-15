@@ -1,17 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
-import type { ExpenseCategory } from '../types/shop';
+import type { Expense, ExpenseCategory } from '../types/shop';
 import { formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { MetricCard } from '../components/ui/MetricCard';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const ExpensesPage: React.FC = () => {
-  const { language, expenses, branches, activeBranchId, addExpense } = useShopStore();
+  const {
+    language,
+    expenses,
+    branches,
+    activeBranchId,
+    addExpense,
+    updateExpense,
+    deleteExpense,
+  } = useShopStore();
   const t = translations[language];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState<Expense | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const [form, setForm] = useState({
     branchId: branches[0]?.id ?? '',
@@ -37,20 +49,63 @@ export const ExpensesPage: React.FC = () => {
 
   const totalExpenses = visibleExpenses.reduce((s, e) => s + e.amount, 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingExpense(null);
+    setForm({
+      branchId: branches[0]?.id ?? '',
+      title: '',
+      category: 'utilities',
+      amount: '',
+      paidBy: 'CBE Business Transfer',
+      note: '',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (exp: Expense) => {
+    setEditingExpense(exp);
+    setForm({
+      branchId: exp.branchId,
+      title: exp.title,
+      category: exp.category,
+      amount: String(exp.amount),
+      paidBy: exp.paidBy,
+      note: exp.note ?? '',
+    });
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) return;
-    addExpense({
+    const payload = {
       branchId: form.branchId || branches[0]?.id || 'branch-main',
       title: form.title.trim(),
       category: form.category,
-      amount: Math.max(0, Number(form.amount) || 0),
-      date: new Date().toISOString(),
+      amount: Math.max(1, Number(form.amount) || 1),
+      date: editingExpense ? editingExpense.date : new Date().toISOString(),
       paidBy: form.paidBy,
       note: form.note.trim() || undefined,
-    });
+    };
+    if (editingExpense) {
+      await updateExpense(editingExpense.id, payload);
+    } else {
+      await addExpense(payload);
+    }
+    setEditingExpense(null);
     setForm((prev) => ({ ...prev, title: '', amount: '', note: '' }));
     setModalOpen(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingExpense) return;
+    setIsDeleting(true);
+    try {
+      await deleteExpense(deletingExpense.id);
+      setDeletingExpense(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -62,7 +117,7 @@ export const ExpensesPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -73,7 +128,7 @@ export const ExpensesPage: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <MetricCard
-          label="Total Recorded Expenses (Demo)"
+          label="Total Recorded Expenses"
           value={formatETB(totalExpenses, language)}
         />
         <MetricCard label="Expense Entries" value={String(visibleExpenses.length)} />
@@ -88,7 +143,8 @@ export const ExpensesPage: React.FC = () => {
                 <th className="px-4 py-3">Category</th>
                 <th className="px-4 py-3">Paid By</th>
                 <th className="px-4 py-3">{t.common.date}</th>
-                <th className="px-5 py-3 text-right">{t.common.amount}</th>
+                <th className="px-4 py-3 text-right">{t.common.amount}</th>
+                <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -103,8 +159,30 @@ export const ExpensesPage: React.FC = () => {
                   <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                     {formatDateShort(exp.date)}
                   </td>
-                  <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                     {formatETB(exp.amount, language)}
+                  </td>
+                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(exp)}
+                        aria-label={`${t.common.edit} ${exp.title}`}
+                        title={t.common.edit}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingExpense(exp)}
+                        aria-label={`${t.common.delete} ${exp.title}`}
+                        title={t.common.delete}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -113,8 +191,15 @@ export const ExpensesPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Record Expense">
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingExpense(null);
+        }}
+        title={editingExpense ? `${t.common.edit} Expense` : 'Record Expense'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Expense Title</label>
             <input
@@ -175,11 +260,23 @@ export const ExpensesPage: React.FC = () => {
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">Note</label>
+              <input
+                type="text"
+                value={form.note}
+                onChange={(e) => setForm({ ...form, note: e.target.value })}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingExpense(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -193,6 +290,19 @@ export const ExpensesPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingExpense)}
+        language={language}
+        itemName={
+          deletingExpense
+            ? `${deletingExpense.title} (${formatETB(deletingExpense.amount, language)})`
+            : undefined
+        }
+        loading={isDeleting}
+        onCancel={() => setDeletingExpense(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

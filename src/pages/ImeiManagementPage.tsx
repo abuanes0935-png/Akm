@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, ShieldAlert } from 'lucide-react';
+import { Pencil, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
-import type { DeviceCondition, ImeiStatus } from '../types/shop';
+import type { DeviceCondition, ImeiStatus, ImeiUnit } from '../types/shop';
 import { formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const ImeiManagementPage: React.FC = () => {
   const {
@@ -16,6 +17,8 @@ export const ImeiManagementPage: React.FC = () => {
     activeBranchId,
     registerImeiUnit,
     updateImeiStatus,
+    updateImeiUnit,
+    deleteImeiUnit,
   } = useShopStore();
 
   const t = translations[language];
@@ -29,6 +32,9 @@ export const ImeiManagementPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ImeiStatus>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingUnit, setEditingUnit] = useState<ImeiUnit | null>(null);
+  const [deletingUnit, setDeletingUnit] = useState<ImeiUnit | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -37,15 +43,19 @@ export const ImeiManagementPage: React.FC = () => {
     imei1: '',
     imei2: '',
     condition: 'brand_new' as DeviceCondition,
+    status: 'in_stock' as ImeiStatus,
     costPrice: String(smartphoneProducts[0]?.purchasePrice ?? 0),
     notes: '',
   });
 
   useEffect(() => {
+    if (editingUnit) return;
     setForm((prev) => {
       const hasProduct = smartphoneProducts.some((p) => p.id === prev.productId);
       const hasBranch = branches.some((b) => b.id === prev.branchId);
-      const nextProd = hasProduct ? smartphoneProducts.find((p) => p.id === prev.productId) : smartphoneProducts[0];
+      const nextProd = hasProduct
+        ? smartphoneProducts.find((p) => p.id === prev.productId)
+        : smartphoneProducts[0];
       const nextBranchId = hasBranch ? prev.branchId : nextProd?.branchId ?? branches[0]?.id ?? '';
       if (hasProduct && hasBranch) return prev;
       return {
@@ -55,7 +65,7 @@ export const ImeiManagementPage: React.FC = () => {
         costPrice: hasProduct ? prev.costPrice : String(nextProd?.purchasePrice ?? 0),
       };
     });
-  }, [smartphoneProducts, branches]);
+  }, [smartphoneProducts, branches, editingUnit]);
 
   const selectedProduct = smartphoneProducts.find((p) => p.id === form.productId);
 
@@ -85,10 +95,55 @@ export const ImeiManagementPage: React.FC = () => {
     }));
   };
 
+  const openCreateModal = () => {
+    setEditingUnit(null);
+    setErrorKey(null);
+    const defaultProd = smartphoneProducts[0];
+    setForm({
+      productId: defaultProd?.id ?? '',
+      branchId: defaultProd?.branchId ?? branches[0]?.id ?? '',
+      imei1: '',
+      imei2: '',
+      condition: 'brand_new',
+      status: 'in_stock',
+      costPrice: String(defaultProd?.purchasePrice ?? 0),
+      notes: '',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (unit: ImeiUnit) => {
+    setEditingUnit(unit);
+    setErrorKey(null);
+    setForm({
+      productId: unit.productId,
+      branchId: unit.branchId,
+      imei1: unit.imei1,
+      imei2: unit.imei2 ?? '',
+      condition: unit.condition,
+      status: unit.status,
+      costPrice: String(unit.costPrice),
+      notes: unit.notes ?? '',
+    });
+    setModalOpen(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorKey(null);
     try {
+      if (editingUnit) {
+        await updateImeiUnit(editingUnit.id, {
+          condition: form.condition,
+          costPrice: Number(form.costPrice) || 0,
+          status: form.status,
+          notes: form.notes,
+        });
+        setEditingUnit(null);
+        setModalOpen(false);
+        return;
+      }
+
       const targetProdId = form.productId || smartphoneProducts[0]?.id || '';
       const targetProd = smartphoneProducts.find((p) => p.id === targetProdId);
       const targetBranchId = targetProd?.branchId || form.branchId || branches[0]?.id || '';
@@ -119,6 +174,17 @@ export const ImeiManagementPage: React.FC = () => {
       setModalOpen(false);
     } catch (err) {
       setErrorKey(err instanceof Error ? err.message : 'duplicateError');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingUnit) return;
+    setIsDeleting(true);
+    try {
+      await deleteImeiUnit(deletingUnit.id);
+      setDeletingUnit(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -153,10 +219,7 @@ export const ImeiManagementPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => {
-              setErrorKey(null);
-              setModalOpen(true);
-            }}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -190,7 +253,7 @@ export const ImeiManagementPage: React.FC = () => {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {st === 'all' ? 'All' : statusLabel(st).text}
+              {st === 'all' ? (language === 'am' ? 'ሁሉም' : 'All') : statusLabel(st).text}
             </button>
           ))}
         </div>
@@ -208,7 +271,8 @@ export const ImeiManagementPage: React.FC = () => {
                 <th className="px-4 py-3">Condition</th>
                 <th className="px-4 py-3 text-right">{it.costPriceLabel}</th>
                 <th className="px-4 py-3">{t.common.status}</th>
-                <th className="px-5 py-3">{t.common.date}</th>
+                <th className="px-4 py-3">{t.common.date}</th>
+                <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -237,7 +301,7 @@ export const ImeiManagementPage: React.FC = () => {
                       <select
                         aria-label={`Change status for ${unit.imei1}`}
                         value={unit.status}
-                        onChange={(e) => updateImeiStatus(unit.id, e.target.value as ImeiStatus)}
+                        onChange={(e) => void updateImeiStatus(unit.id, e.target.value as ImeiStatus)}
                         className={`rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium ${st.cls} focus:border-blue-600 focus:outline-none`}
                       >
                         <option value="in_stock">{it.statusInStock}</option>
@@ -246,8 +310,30 @@ export const ImeiManagementPage: React.FC = () => {
                         <option value="warranty_return">{it.statusWarranty}</option>
                       </select>
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                       {formatDateShort(unit.addedAt)}
+                    </td>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(unit)}
+                          aria-label={`${t.common.edit} ${unit.imei1}`}
+                          title={t.common.edit}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingUnit(unit)}
+                          aria-label={`${t.common.delete} ${unit.imei1}`}
+                          title={t.common.delete}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -257,14 +343,17 @@ export const ImeiManagementPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Register IMEI Modal */}
+      {/* Register / Edit IMEI Modal */}
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={it.registerImei}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingUnit(null);
+        }}
+        title={editingUnit ? `${t.common.edit} IMEI` : it.registerImei}
         subtitle="System enforces 15-digit format and blocks duplicate IMEI 1 or IMEI 2 values."
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {resolvedError && (
             <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -277,9 +366,10 @@ export const ImeiManagementPage: React.FC = () => {
               {it.selectSmartphone}
             </label>
             <select
+              disabled={Boolean(editingUnit)}
               value={form.productId}
               onChange={(e) => handleProductSelect(e.target.value)}
-              className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
+              className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
             >
               {smartphoneProducts.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -294,13 +384,14 @@ export const ImeiManagementPage: React.FC = () => {
               <label className="mb-1 block text-xs font-medium text-slate-700">{it.imei1Label}</label>
               <input
                 required
+                disabled={Boolean(editingUnit)}
                 type="text"
                 inputMode="numeric"
                 maxLength={15}
                 value={form.imei1}
                 onChange={(e) => setForm({ ...form, imei1: e.target.value.replace(/\D/g, '') })}
                 placeholder="356938104829999"
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-blue-600 focus:outline-none"
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -312,7 +403,7 @@ export const ImeiManagementPage: React.FC = () => {
                 type="text"
                 inputMode="numeric"
                 maxLength={15}
-                disabled={selectedProduct ? !selectedProduct.dualSim : false}
+                disabled={Boolean(editingUnit) || (selectedProduct ? !selectedProduct.dualSim : false)}
                 value={form.imei2}
                 onChange={(e) => setForm({ ...form, imei2: e.target.value.replace(/\D/g, '') })}
                 placeholder={selectedProduct?.dualSim ? '356938104829998' : 'Single-SIM model'}
@@ -348,6 +439,24 @@ export const ImeiManagementPage: React.FC = () => {
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
+
+            {editingUnit && (
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  {t.common.status}
+                </label>
+                <select
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value as ImeiStatus })}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="in_stock">{it.statusInStock}</option>
+                  <option value="reserved">{it.statusReserved}</option>
+                  <option value="sold">{it.statusSold}</option>
+                  <option value="warranty_return">{it.statusWarranty}</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div>
@@ -364,7 +473,10 @@ export const ImeiManagementPage: React.FC = () => {
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingUnit(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -378,6 +490,19 @@ export const ImeiManagementPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingUnit)}
+        language={language}
+        itemName={
+          deletingUnit
+            ? `IMEI ${deletingUnit.imei1}${deletingUnit.imei2 ? ` / ${deletingUnit.imei2}` : ''}`
+            : undefined
+        }
+        loading={isDeleting}
+        onCancel={() => setDeletingUnit(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

@@ -18,6 +18,7 @@ import {
 } from '../data/demoData';
 import { auth, logOutFirebase, signInWithGoogle } from '../lib/firebase/client';
 import {
+  claimStaffInvite,
   createBranchDoc,
   createBrandDoc,
   createCategoryDoc,
@@ -31,12 +32,31 @@ import {
   createStaffMemberDoc,
   createSupplierDoc,
   createWarrantyClaimAtomic,
+  deleteBrandDoc,
+  deleteCategoryDoc,
+  deleteCustomerDoc,
+  deleteExpenseDoc,
+  deleteImeiUnitAtomic,
+  deleteProductDoc,
+  deleteStaffMemberDoc,
+  deleteSupplierDoc,
+  ensureStaffInviteDoc,
+  generateInviteCode,
   initializeStarterWorkspace,
   loadShopWorkspace,
+  resolveWorkspaceAccess,
   saveShopSettingsDoc,
   syncAuthenticatedUser,
+  updateBrandDoc,
+  updateCategoryDoc,
+  updateCustomerDoc,
+  updateExpenseDoc,
   updateImeiStatusDoc,
+  updateImeiUnitDoc,
+  updateProductDoc,
   updateStaffActiveDoc,
+  updateStaffMemberDoc,
+  updateSupplierDoc,
   updateWarrantyStatusDoc,
 } from '../lib/firebase/firestoreService';
 import type {
@@ -123,21 +143,54 @@ interface ShopStoreValue {
   setActiveBranchId: (branchId: string) => void;
   categories: Category[];
   addCategory: (cat: Omit<Category, 'id'>) => Promise<Category>;
+  updateCategory: (id: string, cat: Omit<Category, 'id'>) => Promise<void>;
+  deleteCategory: (id: string) => Promise<void>;
   brands: Brand[];
   addBrand: (brand: Omit<Brand, 'id'>) => Promise<Brand>;
+  updateBrand: (id: string, brand: Omit<Brand, 'id'>) => Promise<void>;
+  deleteBrand: (id: string) => Promise<void>;
   products: Product[];
   addProduct: (input: RegisterProductInput) => Promise<{ ok: boolean; error?: string; product?: Product }>;
+  updateProduct: (
+    id: string,
+    input: Omit<Product, 'id' | 'createdAt' | 'isDemoRecord' | 'trackingType'>
+  ) => Promise<{ ok: boolean; error?: string; product?: Product }>;
+  deleteProduct: (id: string) => Promise<void>;
   getProductStock: (productId: string) => number;
   imeiUnits: ImeiUnit[];
   registerImeiUnit: (input: RegisterImeiInput) => Promise<{ ok: boolean; error?: string; unit?: ImeiUnit }>;
   updateImeiStatus: (id: string, status: ImeiStatus) => Promise<void>;
+  updateImeiUnit: (
+    id: string,
+    updates: {
+      condition: ImeiUnit['condition'];
+      costPrice: number;
+      status: ImeiStatus;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  deleteImeiUnit: (id: string) => Promise<void>;
   isDuplicateImei: (imei: string) => boolean;
   suppliers: Supplier[];
   addSupplier: (sup: Omit<Supplier, 'id' | 'isDemoRecord'>) => Promise<void>;
+  updateSupplier: (id: string, sup: Omit<Supplier, 'id' | 'isDemoRecord'>) => Promise<void>;
+  deleteSupplier: (id: string) => Promise<void>;
   purchases: PurchaseOrder[];
   addPurchase: (po: Omit<PurchaseOrder, 'id' | 'isDemoRecord' | 'reference'>) => Promise<void>;
   customers: Customer[];
   addCustomer: (cust: Omit<Customer, 'id' | 'isDemoRecord'>) => Promise<void>;
+  updateCustomer: (
+    id: string,
+    updates: {
+      name: string;
+      phone: string;
+      email?: string;
+      address: string;
+      creditLimit: number;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  deleteCustomer: (id: string) => Promise<void>;
   sales: Sale[];
   completeSale: (input: CreateSaleInput) => Promise<{ ok: boolean; error?: string; sale?: Sale }>;
   creditPayments: CreditPayment[];
@@ -149,14 +202,46 @@ interface ShopStoreValue {
   updateWarrantyStatus: (id: string, status: WarrantyStatus) => Promise<void>;
   expenses: Expense[];
   addExpense: (exp: Omit<Expense, 'id' | 'isDemoRecord'>) => Promise<void>;
+  updateExpense: (id: string, exp: Omit<Expense, 'id' | 'isDemoRecord'>) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
   users: AppUser[];
   toggleUserActive: (id: string) => Promise<void>;
-  addUser: (user: Omit<AppUser, 'id' | 'isDemoRecord'>) => Promise<void>;
+  addUser: (user: Omit<AppUser, 'id' | 'isDemoRecord'>) => Promise<AppUser>;
+  updateUser: (id: string, user: Omit<AppUser, 'id' | 'isDemoRecord'>) => Promise<void>;
+  deleteUser: (id: string) => Promise<void>;
+  ensureStaffInvite: (staffId: string) => Promise<string | null>;
+  getStaffInviteUrl: (inviteCode: string) => string;
+  pendingInviteCode: string | null;
+  inviteNotice: {
+    type: 'success' | 'error';
+    code: string;
+    detail?: string;
+  } | null;
+  clearInviteNotice: () => void;
+  workspaceOwnerId: string | null;
   settings: ShopSettings;
   updateSettings: (partial: Partial<ShopSettings>) => Promise<void>;
   resetDemoSession: () => void;
   globalSearch: string;
   setGlobalSearch: (q: string) => void;
+}
+
+const INVITE_STORAGE_KEY = 'ab_pending_invite';
+
+function readInitialInviteCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('invite')?.trim();
+    if (fromUrl && /^[a-zA-Z0-9_-]{6,64}$/.test(fromUrl)) {
+      window.sessionStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    const stored = window.sessionStorage.getItem(INVITE_STORAGE_KEY)?.trim();
+    return stored || null;
+  } catch {
+    return null;
+  }
 }
 
 const ShopStoreContext = createContext<ShopStoreValue | null>(null);
@@ -165,6 +250,16 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [authReady, setAuthReady] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
+  const [joinedMemberProfile, setJoinedMemberProfile] = useState<AppUser | null>(null);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
+    readInitialInviteCode()
+  );
+  const [inviteNotice, setInviteNotice] = useState<{
+    type: 'success' | 'error';
+    code: string;
+    detail?: string;
+  } | null>(null);
   const [persistenceMode, setPersistenceMode] = useState<'firebase' | 'demo'>('demo');
 
   const [language, setLanguage] = useState<Language>('en');
@@ -192,7 +287,51 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setIsLoadingData(true);
     try {
       await syncAuthenticatedUser(user);
-      const loaded = await loadShopWorkspace(user.uid);
+
+      let inviteToClaim: string | null = null;
+      try {
+        const urlInvite = new URLSearchParams(window.location.search).get('invite')?.trim();
+        inviteToClaim =
+          urlInvite ||
+          window.sessionStorage.getItem(INVITE_STORAGE_KEY)?.trim() ||
+          null;
+      } catch {
+        inviteToClaim = pendingInviteCode;
+      }
+
+      if (inviteToClaim) {
+        const claim = await claimStaffInvite(user, inviteToClaim);
+        try {
+          window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+          const cleanUrl = new URL(window.location.href);
+          if (cleanUrl.searchParams.has('invite')) {
+            cleanUrl.searchParams.delete('invite');
+            window.history.replaceState({}, '', cleanUrl.toString());
+          }
+        } catch {
+          // Ignore URL cleanup errors
+        }
+        setPendingInviteCode(null);
+
+        if (claim.ok) {
+          setInviteNotice({
+            type: 'success',
+            code: 'joined',
+            detail: claim.shopName,
+          });
+        } else {
+          setInviteNotice({
+            type: 'error',
+            code: claim.errorCode ?? 'failed',
+            detail: claim.expectedEmail,
+          });
+        }
+      }
+
+      const resolution = await resolveWorkspaceAccess(user);
+      setWorkspaceOwnerId(resolution.workspaceOwnerId);
+
+      const loaded = await loadShopWorkspace(resolution.workspaceOwnerId);
       setBranches(loaded.branches);
       setCategories(loaded.categories);
       setBrands(loaded.brands);
@@ -221,7 +360,18 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ]
       );
       setSettings(loaded.settings ?? DEFAULT_SHOP_SETTINGS);
-      setActiveUserId(loaded.staffMembers[0]?.id ?? user.uid);
+
+      if (resolution.isStaffMember && resolution.memberProfile) {
+        const memberUser: AppUser = {
+          ...resolution.memberProfile,
+          isDemoRecord: false,
+        };
+        setJoinedMemberProfile(memberUser);
+        setActiveUserId(memberUser.id);
+      } else {
+        setJoinedMemberProfile(null);
+        setActiveUserId(loaded.staffMembers[0]?.id ?? user.uid);
+      }
     } finally {
       setIsLoadingData(false);
     }
@@ -269,8 +419,13 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, []);
 
+  const effectiveOwnerId = workspaceOwnerId ?? firebaseUser?.uid ?? null;
+
   const activeUser = useMemo<AppUser>(() => {
     if (persistenceMode === 'firebase' && firebaseUser) {
+      if (joinedMemberProfile) {
+        return users.find((u) => u.id === joinedMemberProfile.id) ?? joinedMemberProfile;
+      }
       return (
         users.find((u) => u.id === activeUserId) ?? {
           id: firebaseUser.uid,
@@ -284,7 +439,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       );
     }
     return users.find((u) => u.id === activeUserId) ?? users[0] ?? DEMO_USERS[0];
-  }, [persistenceMode, firebaseUser, users, activeUserId, branches]);
+  }, [persistenceMode, firebaseUser, joinedMemberProfile, users, activeUserId, branches]);
 
   const loginWithGoogleAccount = async (): Promise<{ ok: boolean; error?: string }> => {
     try {
@@ -298,6 +453,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const loginAsDemoUser = (userId: string, branchId?: string) => {
     setPersistenceMode('demo');
+    setWorkspaceOwnerId(null);
+    setJoinedMemberProfile(null);
     resetDemoSession();
     setActiveUserId(userId);
     if (branchId) {
@@ -311,6 +468,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (firebaseUser) {
       await logOutFirebase();
     }
+    setWorkspaceOwnerId(null);
+    setJoinedMemberProfile(null);
     setIsAuthenticated(false);
     setCurrentPage('login');
   };
@@ -368,10 +527,10 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { ok: false, error: 'duplicateError' };
     }
 
-    if (persistenceMode === 'firebase' && firebaseUser) {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
       try {
         const created = await createImeiUnitAtomic(
-          firebaseUser.uid,
+          effectiveOwnerId,
           { ...input, imei1, imei2 },
           settings.enforceUniqueImei
         );
@@ -409,9 +568,51 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setImeiUnits((prev) => prev.map((u) => (u.id === id ? { ...u, status } : u)));
   };
 
-  const addBranch = async (branch: Omit<Branch, 'id'>): Promise<Branch> => {
+  const updateImeiUnit = async (
+    id: string,
+    updates: {
+      condition: ImeiUnit['condition'];
+      costPrice: number;
+      status: ImeiStatus;
+      notes?: string;
+    }
+  ) => {
+    const normalized = {
+      condition: updates.condition,
+      costPrice: Math.max(0, Number(updates.costPrice) || 0),
+      status: updates.status,
+      notes: updates.notes?.trim() ?? '',
+    };
     if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createBranchDoc(firebaseUser.uid, branch);
+      await updateImeiUnitDoc(id, normalized);
+    }
+    setImeiUnits((prev) =>
+      prev.map((u) =>
+        u.id === id
+          ? {
+              ...u,
+              condition: normalized.condition,
+              costPrice: normalized.costPrice,
+              status: normalized.status,
+              notes: normalized.notes || undefined,
+            }
+          : u
+      )
+    );
+  };
+
+  const deleteImeiUnit = async (id: string) => {
+    const unit = imeiUnits.find((u) => u.id === id);
+    if (!unit) return;
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      await deleteImeiUnitAtomic(effectiveOwnerId, unit);
+    }
+    setImeiUnits((prev) => prev.filter((u) => u.id !== id));
+  };
+
+  const addBranch = async (branch: Omit<Branch, 'id'>): Promise<Branch> => {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createBranchDoc(effectiveOwnerId, branch);
       setBranches((prev) => [...prev, created]);
       return created;
     }
@@ -453,8 +654,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       dualSim: input.dualSim,
     };
 
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createProductDoc(firebaseUser.uid, payload);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createProductDoc(effectiveOwnerId, payload);
       setProducts((prev) => [created, ...prev]);
       return { ok: true, product: created };
     }
@@ -469,9 +670,67 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return { ok: true, product: created };
   };
 
-  const addCategory = async (cat: Omit<Category, 'id'>): Promise<Category> => {
+  const updateProduct = async (
+    id: string,
+    input: Omit<Product, 'id' | 'createdAt' | 'isDemoRecord' | 'trackingType'>
+  ): Promise<{ ok: boolean; error?: string; product?: Product }> => {
+    const existing = products.find((p) => p.id === id);
+    if (!existing) {
+      return { ok: false, error: 'Product not found.' };
+    }
+    if (!input.name.trim() || !input.sku.trim()) {
+      return { ok: false, error: 'Product name and SKU are required.' };
+    }
+    if (
+      products.some(
+        (p) => p.id !== id && p.sku.toLowerCase() === input.sku.trim().toLowerCase()
+      )
+    ) {
+      return { ok: false, error: 'A product with this SKU already exists in the catalog.' };
+    }
+    if (!input.branchId || !input.brandId || !input.categoryId) {
+      return { ok: false, error: 'Branch, Brand, and Category are required.' };
+    }
+
+    const payload = {
+      branchId: input.branchId,
+      name: input.name.trim(),
+      sku: input.sku.trim().toUpperCase(),
+      brandId: input.brandId,
+      categoryId: input.categoryId,
+      model: input.model.trim() || '-',
+      color: input.color.trim() || '-',
+      ram: existing.trackingType === 'imei' ? input.ram.trim() || '-' : '-',
+      storage: existing.trackingType === 'imei' ? input.storage.trim() || '-' : '-',
+      purchasePrice: Math.max(0, Number(input.purchasePrice) || 0),
+      sellingPrice: Math.max(0, Number(input.sellingPrice) || 0),
+      barcode: input.barcode.trim() || existing.barcode,
+      imageUrl: input.imageUrl || existing.imageUrl,
+      stockQuantity:
+        existing.trackingType === 'imei' ? 0 : Math.max(0, Number(input.stockQuantity) || 0),
+      lowStockThreshold: Math.max(1, Number(input.lowStockThreshold) || 2),
+      dualSim: existing.trackingType === 'imei' ? Boolean(input.dualSim) : false,
+    };
+
     if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createCategoryDoc(firebaseUser.uid, cat);
+      await updateProductDoc(id, payload);
+    }
+
+    const updated: Product = { ...existing, ...payload };
+    setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    return { ok: true, product: updated };
+  };
+
+  const deleteProduct = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteProductDoc(id);
+    }
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const addCategory = async (cat: Omit<Category, 'id'>): Promise<Category> => {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createCategoryDoc(effectiveOwnerId, cat);
       setCategories((prev) => [...prev, created]);
       return created;
     }
@@ -480,9 +739,23 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return created;
   };
 
-  const addBrand = async (brand: Omit<Brand, 'id'>): Promise<Brand> => {
+  const updateCategory = async (id: string, cat: Omit<Category, 'id'>) => {
     if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createBrandDoc(firebaseUser.uid, brand);
+      await updateCategoryDoc(id, cat);
+    }
+    setCategories((prev) => prev.map((c) => (c.id === id ? { ...cat, id } : c)));
+  };
+
+  const deleteCategory = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteCategoryDoc(id);
+    }
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const addBrand = async (brand: Omit<Brand, 'id'>): Promise<Brand> => {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createBrandDoc(effectiveOwnerId, brand);
       setBrands((prev) => [...prev, created]);
       return created;
     }
@@ -491,19 +764,49 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return created;
   };
 
-  const addSupplier = async (sup: Omit<Supplier, 'id' | 'isDemoRecord'>) => {
+  const updateBrand = async (id: string, brand: Omit<Brand, 'id'>) => {
     if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createSupplierDoc(firebaseUser.uid, sup);
+      await updateBrandDoc(id, brand);
+    }
+    setBrands((prev) => prev.map((b) => (b.id === id ? { ...brand, id } : b)));
+  };
+
+  const deleteBrand = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteBrandDoc(id);
+    }
+    setBrands((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  const addSupplier = async (sup: Omit<Supplier, 'id' | 'isDemoRecord'>) => {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createSupplierDoc(effectiveOwnerId, sup);
       setSuppliers((prev) => [created, ...prev]);
       return;
     }
     setSuppliers((prev) => [{ ...sup, id: `sup-${Date.now()}`, isDemoRecord: true }, ...prev]);
   };
 
+  const updateSupplier = async (id: string, sup: Omit<Supplier, 'id' | 'isDemoRecord'>) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await updateSupplierDoc(id, sup);
+    }
+    setSuppliers((prev) =>
+      prev.map((s) => (s.id === id ? { ...sup, id, isDemoRecord: s.isDemoRecord } : s))
+    );
+  };
+
+  const deleteSupplier = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteSupplierDoc(id);
+    }
+    setSuppliers((prev) => prev.filter((s) => s.id !== id));
+  };
+
   const addPurchase = async (po: Omit<PurchaseOrder, 'id' | 'isDemoRecord' | 'reference'>) => {
     const nextRef = `PO-2026-${String(purchases.length + 143).padStart(4, '0')}`;
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createPurchaseAtomic(firebaseUser.uid, { ...po, reference: nextRef });
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createPurchaseAtomic(effectiveOwnerId, { ...po, reference: nextRef });
       setPurchases((prev) => [created, ...prev]);
     } else {
       const newOrder: PurchaseOrder = {
@@ -531,12 +834,50 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const addCustomer = async (cust: Omit<Customer, 'id' | 'isDemoRecord'>) => {
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createCustomerDoc(firebaseUser.uid, cust);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createCustomerDoc(effectiveOwnerId, cust);
       setCustomers((prev) => [created, ...prev]);
       return;
     }
     setCustomers((prev) => [{ ...cust, id: `cust-${Date.now()}`, isDemoRecord: true }, ...prev]);
+  };
+
+  const updateCustomer = async (
+    id: string,
+    updates: {
+      name: string;
+      phone: string;
+      email?: string;
+      address: string;
+      creditLimit: number;
+      notes?: string;
+    }
+  ) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await updateCustomerDoc(id, updates);
+    }
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              name: updates.name.trim(),
+              phone: updates.phone.trim(),
+              email: updates.email?.trim() || undefined,
+              address: updates.address.trim() || '-',
+              creditLimit: Math.max(0, Number(updates.creditLimit) || 0),
+              notes: updates.notes?.trim() || undefined,
+            }
+          : c
+      )
+    );
+  };
+
+  const deleteCustomer = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteCustomerDoc(id);
+    }
+    setCustomers((prev) => prev.filter((c) => c.id !== id));
   };
 
   const completeSale = async (
@@ -574,8 +915,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
 
     let createdSale: Sale;
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      createdSale = await createSaleAtomic(firebaseUser.uid, salePayload);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      createdSale = await createSaleAtomic(effectiveOwnerId, salePayload);
     } else {
       createdSale = {
         ...salePayload,
@@ -622,8 +963,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     input: Omit<CreditPayment, 'id' | 'isDemoRecord' | 'date'>
   ) => {
     const payload = { ...input, date: new Date().toISOString() };
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createCreditPaymentAtomic(firebaseUser.uid, payload);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createCreditPaymentAtomic(effectiveOwnerId, payload);
       setCreditPayments((prev) => [created, ...prev]);
     } else {
       setCreditPayments((prev) => [
@@ -645,8 +986,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     claim: Omit<WarrantyClaim, 'id' | 'claimNumber' | 'createdAt' | 'isDemoRecord'>
   ) => {
     const claimNumber = `WRN-2026-${String(20 + warranties.length).padStart(3, '0')}`;
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createWarrantyClaimAtomic(firebaseUser.uid, {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createWarrantyClaimAtomic(effectiveOwnerId, {
         ...claim,
         claimNumber,
       });
@@ -680,37 +1021,123 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const addExpense = async (exp: Omit<Expense, 'id' | 'isDemoRecord'>) => {
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createExpenseDoc(firebaseUser.uid, exp);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createExpenseDoc(effectiveOwnerId, exp);
       setExpenses((prev) => [created, ...prev]);
       return;
     }
     setExpenses((prev) => [{ ...exp, id: `exp-${Date.now()}`, isDemoRecord: true }, ...prev]);
   };
 
+  const updateExpense = async (id: string, exp: Omit<Expense, 'id' | 'isDemoRecord'>) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await updateExpenseDoc(id, exp);
+    }
+    setExpenses((prev) =>
+      prev.map((e) => (e.id === id ? { ...exp, id, isDemoRecord: e.isDemoRecord } : e))
+    );
+  };
+
+  const deleteExpense = async (id: string) => {
+    if (persistenceMode === 'firebase' && firebaseUser) {
+      await deleteExpenseDoc(id);
+    }
+    setExpenses((prev) => prev.filter((e) => e.id !== id));
+  };
+
   const toggleUserActive = async (id: string) => {
     const target = users.find((u) => u.id === id);
     if (!target) return;
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      await updateStaffActiveDoc(id, !target.active);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      await updateStaffActiveDoc(effectiveOwnerId, id, !target.active, target.inviteCode);
     }
     setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, active: !u.active } : u)));
   };
 
-  const addUser = async (user: Omit<AppUser, 'id' | 'isDemoRecord'>) => {
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      const created = await createStaffMemberDoc(firebaseUser.uid, user);
+  const addUser = async (user: Omit<AppUser, 'id' | 'isDemoRecord'>): Promise<AppUser> => {
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const created = await createStaffMemberDoc(effectiveOwnerId, user, settings.shopName);
       setUsers((prev) => [...prev, created]);
-      return;
+      return created;
     }
-    setUsers((prev) => [...prev, { ...user, id: `user-${Date.now()}`, isDemoRecord: true }]);
+    const created: AppUser = {
+      ...user,
+      email: user.email.trim().toLowerCase(),
+      id: `user-${Date.now()}`,
+      inviteCode: generateInviteCode(),
+      isDemoRecord: true,
+    };
+    setUsers((prev) => [...prev, created]);
+    return created;
   };
+
+  const updateUser = async (id: string, user: Omit<AppUser, 'id' | 'isDemoRecord'>) => {
+    const target = users.find((u) => u.id === id);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      await updateStaffMemberDoc(
+        effectiveOwnerId,
+        id,
+        user,
+        target?.inviteCode,
+        settings.shopName
+      );
+    }
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === id
+          ? {
+              ...user,
+              email: user.email.trim().toLowerCase(),
+              id,
+              inviteCode: u.inviteCode,
+              isDemoRecord: u.isDemoRecord,
+            }
+          : u
+      )
+    );
+  };
+
+  const deleteUser = async (id: string) => {
+    const target = users.find((u) => u.id === id);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      await deleteStaffMemberDoc(effectiveOwnerId, id, target?.inviteCode);
+    }
+    setUsers((prev) => prev.filter((u) => u.id !== id));
+  };
+
+  const ensureStaffInvite = async (staffId: string): Promise<string | null> => {
+    const target = users.find((u) => u.id === staffId);
+    if (!target) return null;
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      const code = await ensureStaffInviteDoc(effectiveOwnerId, target, settings.shopName);
+      if (target.inviteCode !== code) {
+        setUsers((prev) => prev.map((u) => (u.id === staffId ? { ...u, inviteCode: code } : u)));
+      }
+      return code;
+    }
+    const code = target.inviteCode || generateInviteCode();
+    if (!target.inviteCode) {
+      setUsers((prev) => prev.map((u) => (u.id === staffId ? { ...u, inviteCode: code } : u)));
+    }
+    return code;
+  };
+
+  const getStaffInviteUrl = (inviteCode: string): string => {
+    if (typeof window === 'undefined') return `?invite=${encodeURIComponent(inviteCode)}`;
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('invite', inviteCode);
+    return url.toString();
+  };
+
+  const clearInviteNotice = () => setInviteNotice(null);
 
   const updateSettings = async (partial: Partial<ShopSettings>) => {
     const next = { ...settings, ...partial };
     setSettings(next);
-    if (persistenceMode === 'firebase' && firebaseUser) {
-      await saveShopSettingsDoc(firebaseUser.uid, next);
+    if (persistenceMode === 'firebase' && effectiveOwnerId) {
+      await saveShopSettingsDoc(effectiveOwnerId, next);
     }
   };
 
@@ -754,21 +1181,33 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setActiveBranchId,
         categories,
         addCategory,
+        updateCategory,
+        deleteCategory,
         brands,
         addBrand,
+        updateBrand,
+        deleteBrand,
         products,
         addProduct,
+        updateProduct,
+        deleteProduct,
         getProductStock,
         imeiUnits,
         registerImeiUnit,
         updateImeiStatus,
+        updateImeiUnit,
+        deleteImeiUnit,
         isDuplicateImei,
         suppliers,
         addSupplier,
+        updateSupplier,
+        deleteSupplier,
         purchases,
         addPurchase,
         customers,
         addCustomer,
+        updateCustomer,
+        deleteCustomer,
         sales,
         completeSale,
         creditPayments,
@@ -778,9 +1217,19 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateWarrantyStatus,
         expenses,
         addExpense,
+        updateExpense,
+        deleteExpense,
         users,
         toggleUserActive,
         addUser,
+        updateUser,
+        deleteUser,
+        ensureStaffInvite,
+        getStaffInviteUrl,
+        pendingInviteCode,
+        inviteNotice,
+        clearInviteNotice,
+        workspaceOwnerId,
         settings,
         updateSettings,
         resetDemoSession,

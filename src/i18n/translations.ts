@@ -79,6 +79,7 @@ export interface TranslationDictionary {
     newCategoryPlaceholder: string;
     newBranchPlaceholder: string;
     unitLabel: string;
+    editProduct: string;
   };
   imei: {
     title: string;
@@ -121,7 +122,10 @@ export interface TranslationDictionary {
     add: string;
     save: string;
     cancel: string;
+    edit: string;
     delete: string;
+    confirmDeleteTitle: string;
+    confirmDeleteMessage: string;
     search: string;
     filter: string;
     status: string;
@@ -144,6 +148,31 @@ export interface TranslationDictionary {
     previewDemoButton: string;
     demoRoleHint: string;
     phase1Notice: string;
+  };
+  invite: {
+    copyLink: string;
+    copied: string;
+    modalTitle: string;
+    modalDesc: string;
+    linkLabel: string;
+    expectedEmailLabel: string;
+    loginBanner: string;
+    joinedSuccess: string;
+    emailMismatch: string;
+    inviteInvalid: string;
+    close: string;
+  };
+  ai: {
+    buttonLabel: string;
+    title: string;
+    subtitle: string;
+    placeholder: string;
+    send: string;
+    thinking: string;
+    clear: string;
+    welcome: string;
+    errorFallback: string;
+    quickPrompts: string[];
   };
 }
 
@@ -248,6 +277,7 @@ export const translations: Record<Language, TranslationDictionary> = {
       newCategoryPlaceholder: 'Type category (e.g. Smartphones)',
       newBranchPlaceholder: 'Type branch name (e.g. Main Storefront)',
       unitLabel: 'Unit',
+      editProduct: 'Edit Product',
     },
     imei: {
       title: 'IMEI Management',
@@ -290,7 +320,10 @@ export const translations: Record<Language, TranslationDictionary> = {
       add: 'Add',
       save: 'Save',
       cancel: 'Cancel',
-      delete: 'Remove',
+      edit: 'Edit',
+      delete: 'Delete',
+      confirmDeleteTitle: 'Confirm Delete',
+      confirmDeleteMessage: 'Are you sure you want to permanently remove this record?',
       search: 'Search',
       filter: 'Filter',
       status: 'Status',
@@ -314,6 +347,38 @@ export const translations: Record<Language, TranslationDictionary> = {
       demoRoleHint: 'Or preview locally with a temporary demo profile:',
       phase1Notice:
         'Google Sign-In connects your shop to private persistent cloud storage. Local demo preview does not persist across reloads.',
+    },
+    invite: {
+      copyLink: 'Copy Invite Link',
+      copied: 'Copied',
+      modalTitle: 'Staff Invite Link Ready',
+      modalDesc:
+        'Send this join link to your staff member. They need to open it and sign in with Google using this exact email:',
+      linkLabel: 'Staff Registration Link',
+      expectedEmailLabel: 'Assigned Google Email',
+      loginBanner:
+        'Staff invitation link detected. Sign in with Google using your invited email to join the shop.',
+      joinedSuccess: 'You joined the shop workspace:',
+      emailMismatch: 'This invite link is assigned to a different email:',
+      inviteInvalid: 'This invite link is invalid, suspended, or no longer active.',
+      close: 'Done',
+    },
+    ai: {
+      buttonLabel: 'AI Assistant',
+      title: 'Shop AI Assistant',
+      subtitle: 'Live answers from your store sales, stock, IMEIs & credit',
+      placeholder: 'Ask in English or Amharic...',
+      send: 'Send',
+      thinking: 'Analyzing store records...',
+      clear: 'Clear',
+      welcome:
+        'Hello! Ask me about today’s sales, net profit, low-stock items, IMEI inventory, or customer credit balances.',
+      errorFallback: 'Could not reach the AI assistant right now.',
+      quickPrompts: [
+        "Summarize today's sales & profit",
+        'Which items are low in stock?',
+        'Total customer credit owed',
+      ],
     },
   },
   am: {
@@ -416,6 +481,7 @@ export const translations: Record<Language, TranslationDictionary> = {
       newCategoryPlaceholder: 'የምድብ ስም ይጻፉ (ምሳሌ፦ ስማርትፎኖች)',
       newBranchPlaceholder: 'የቅርንጫፍ ስም ይጻፉ (ምሳሌ፦ ዋና ሱቅ)',
       unitLabel: 'ፍሬ',
+      editProduct: 'ምርት አስተካክል',
     },
     imei: {
       title: 'የ IMEI አስተዳደር',
@@ -458,7 +524,10 @@ export const translations: Record<Language, TranslationDictionary> = {
       add: 'ጨምር',
       save: 'አስቀምጥ',
       cancel: 'ሰርዝ',
-      delete: 'አስወግድ',
+      edit: 'አስተካክል',
+      delete: 'አጥፋ',
+      confirmDeleteTitle: 'መሰረዝን ያረጋግጡ',
+      confirmDeleteMessage: 'ይህን መዝገብ እስከመጨረሻው መሰረዝ ይፈልጋሉ?',
       search: 'ፈልግ',
       filter: 'አጣራ',
       status: 'ሁኔታ',
@@ -482,6 +551,38 @@ export const translations: Record<Language, TranslationDictionary> = {
       demoRoleHint: 'ወይም በጊዜያዊ የሙከራ መገለጫ ይሞክሩ:',
       phase1Notice:
         'በ Google ሲገቡ መረጃዎ በቋሚነት ወደ ዳታቤዝ ይቀመጣል። ጊዜያዊ ሙከራ ገጹ ሲታደስ ይጠፋል።',
+    },
+    invite: {
+      copyLink: 'ሊንክ ቅዳ',
+      copied: 'ተቀድቷል',
+      modalTitle: 'የሰራተኛ መጋበዣ ሊንክ ተዘጋጅቷል',
+      modalDesc:
+        'ይህን የመቀላቀያ ሊንክ ለሰራተኛው ይላኩ። ሰራተኛው ሊንኩን ከፍቶ ከታች በተጠቀሰው Google ኢሜይል መግባት አለበት፡',
+      linkLabel: 'የመቀላቀያ ሊንክ',
+      expectedEmailLabel: 'የተመደበ Google ኢሜይል',
+      loginBanner:
+        'የሰራተኛ ግብዣ ሊንክ ተገኝቷል። ወደ ሱቁ ሲስተም ለመግባት በተጋበዙበት Google ኢሜይል ይግቡ።',
+      joinedSuccess: 'ወደ ሱቁ ሲስተም በተሳካ ሁኔታ ገብተዋል፡',
+      emailMismatch: 'ይህ ግብዣ ለሌላ Google ኢሜይል የተዘጋጀ ነው፡',
+      inviteInvalid: 'ይህ የግብዣ ሊንክ ልክ አይደለም ወይም ታግዷል።',
+      close: 'ዝጋ',
+    },
+    ai: {
+      buttonLabel: 'AI አጋዥ',
+      title: 'የሱቅ AI አጋዥ',
+      subtitle: 'ስለ ሽያጭ፣ ክምችት፣ IMEI እና ብድር ፈጣን መልስ',
+      placeholder: 'በአማርኛ ወይም በእንግሊዝኛ ይጠይቁ...',
+      send: 'ላክ',
+      thinking: 'የሱቁን መረጃ በመመርመር ላይ...',
+      clear: 'አጽዳ',
+      welcome:
+        'ሰላም! ስለ ዛሬው ሽያጭ፣ ትርፍ፣ አነስተኛ ክምችት፣ IMEI ስልኮች ወይም የደንበኛ ዕዳ መጠየቅ ይችላሉ።',
+      errorFallback: 'AI አጋዥን አሁን ማግኘት አልተቻለም።',
+      quickPrompts: [
+        'የዛሬውን ሽያጭ እና ትርፍ አጠቃልል',
+        'ክምችታቸው ያለቀ ወይም የቀነሰ እቃዎች የትኞቹ ናቸው?',
+        'ያልተከፈለ የደንበኞች ዕዳ ስንት ነው?',
+      ],
     },
   },
 };

@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -31,12 +32,30 @@ import type {
   Sale,
   ShopSettings,
   Supplier,
+  UserRole,
   WarrantyClaim,
   WarrantyStatus,
 } from '../../types/shop';
 
 const sanitizeId = (prefix: string): string =>
   `${prefix}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+
+export const generateInviteCode = (): string => {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let token = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i += 1) {
+      token += alphabet[bytes[i] % alphabet.length];
+    }
+  } else {
+    for (let i = 0; i < 12; i += 1) {
+      token += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+  }
+  return `inv-${token}`;
+};
 
 const clampStr = (val: string | undefined, max: number, fallback = ''): string =>
   (val ?? fallback).trim().slice(0, max);
@@ -91,6 +110,122 @@ export async function syncAuthenticatedUser(user: User): Promise<void> {
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${userPath} / ${privatePath}`);
+  }
+}
+
+export interface WorkspaceResolution {
+  workspaceOwnerId: string;
+  isStaffMember: boolean;
+  memberProfile?: {
+    id: string;
+    staffId: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    branchId: string;
+    active: boolean;
+  };
+}
+
+export async function resolveWorkspaceAccess(user: User): Promise<WorkspaceResolution> {
+  try {
+    const memberSnap = await getDoc(doc(db, 'workspace_members', user.uid));
+    if (memberSnap.exists()) {
+      const data = memberSnap.data() as {
+        ownerId: string;
+        staffId: string;
+        name: string;
+        email: string;
+        role: UserRole;
+        branchId: string;
+        active: boolean;
+      };
+      if (data.active && data.ownerId) {
+        return {
+          workspaceOwnerId: data.ownerId,
+          isStaffMember: true,
+          memberProfile: {
+            id: data.staffId,
+            staffId: data.staffId,
+            name: data.name,
+            email: data.email,
+            role: data.role,
+            branchId: data.branchId,
+            active: data.active,
+          },
+        };
+      }
+    }
+  } catch (error) {
+    console.warn('Could not read workspace membership, falling back to personal workspace:', error);
+  }
+  return {
+    workspaceOwnerId: user.uid,
+    isStaffMember: false,
+  };
+}
+
+export async function claimStaffInvite(
+  user: User,
+  rawInviteCode: string
+): Promise<{
+  ok: boolean;
+  errorCode?: 'invalid' | 'not_found' | 'inactive' | 'email_mismatch' | 'failed';
+  expectedEmail?: string;
+  shopName?: string;
+}> {
+  const inviteCode = rawInviteCode.trim();
+  if (!/^[a-zA-Z0-9_-]{6,64}$/.test(inviteCode)) {
+    return { ok: false, errorCode: 'invalid' };
+  }
+  try {
+    const inviteSnap = await getDoc(doc(db, 'staff_invites', inviteCode));
+    if (!inviteSnap.exists()) {
+      return { ok: false, errorCode: 'not_found' };
+    }
+    const invite = inviteSnap.data() as {
+      ownerId: string;
+      staffId: string;
+      staffName: string;
+      staffEmail: string;
+      role: UserRole;
+      branchId: string;
+      shopName: string;
+      active: boolean;
+    };
+    if (!invite.active) {
+      return { ok: false, errorCode: 'inactive', shopName: invite.shopName };
+    }
+    const userEmail = (user.email ?? '').trim().toLowerCase();
+    const expectedEmail = (invite.staffEmail ?? '').trim().toLowerCase();
+    if (!userEmail || userEmail !== expectedEmail) {
+      return {
+        ok: false,
+        errorCode: 'email_mismatch',
+        expectedEmail,
+        shopName: invite.shopName,
+      };
+    }
+    if (invite.ownerId === user.uid) {
+      return { ok: true, shopName: invite.shopName };
+    }
+
+    await setDoc(doc(db, 'workspace_members', user.uid), {
+      ownerId: invite.ownerId,
+      memberUid: user.uid,
+      staffId: invite.staffId,
+      inviteCode,
+      name: clampStr(user.displayName ?? invite.staffName, 120, invite.staffName),
+      email: userEmail,
+      role: invite.role,
+      branchId: invite.branchId,
+      active: true,
+      joinedAt: serverTimestamp(),
+    });
+    return { ok: true, shopName: invite.shopName };
+  } catch (error) {
+    console.error('Failed to claim staff invite:', error);
+    return { ok: false, errorCode: 'failed' };
   }
 }
 
@@ -734,28 +869,114 @@ export async function createExpenseDoc(
 
 export async function createStaffMemberDoc(
   uid: string,
-  staff: Omit<AppUser, 'id' | 'isDemoRecord'>
+  staff: Omit<AppUser, 'id' | 'isDemoRecord'>,
+  shopName = 'ab mobil.com'
 ): Promise<AppUser> {
   const id = sanitizeId('staff');
+  const inviteCode = staff.inviteCode?.trim() || generateInviteCode();
+  const normalizedEmail = clampStr(staff.email, 180).toLowerCase();
+  const safeName = clampStr(staff.name, 120);
   try {
-    await setDoc(doc(db, 'staff_members', id), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'staff_members', id), {
       ownerId: uid,
-      name: clampStr(staff.name, 120),
-      email: clampStr(staff.email, 180),
+      name: safeName,
+      email: normalizedEmail,
       role: staff.role,
       branchId: staff.branchId,
       active: Boolean(staff.active),
+      inviteCode,
       createdAt: serverTimestamp(),
     });
-    return { ...staff, id, isDemoRecord: false };
+    batch.set(doc(db, 'staff_invites', inviteCode), {
+      ownerId: uid,
+      staffId: id,
+      staffName: safeName,
+      staffEmail: normalizedEmail,
+      role: staff.role,
+      branchId: staff.branchId,
+      shopName: clampStr(shopName, 120, 'ab mobil.com'),
+      active: Boolean(staff.active),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ...staff, email: normalizedEmail, id, inviteCode, isDemoRecord: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `staff_members/${id}`);
   }
 }
 
-export async function updateStaffActiveDoc(staffId: string, active: boolean): Promise<void> {
+export async function ensureStaffInviteDoc(
+  uid: string,
+  staff: AppUser,
+  shopName = 'ab mobil.com'
+): Promise<string> {
+  const inviteCode = staff.inviteCode?.trim() || generateInviteCode();
+  const normalizedEmail = clampStr(staff.email, 180).toLowerCase();
+  const safeName = clampStr(staff.name, 120);
   try {
-    await updateDoc(doc(db, 'staff_members', staffId), { active });
+    const inviteRef = doc(db, 'staff_invites', inviteCode);
+    const existingInvite = await getDoc(inviteRef);
+    const batch = writeBatch(db);
+    if (!staff.inviteCode) {
+      batch.update(doc(db, 'staff_members', staff.id), { inviteCode });
+    }
+    if (!existingInvite.exists()) {
+      batch.set(inviteRef, {
+        ownerId: uid,
+        staffId: staff.id,
+        staffName: safeName,
+        staffEmail: normalizedEmail,
+        role: staff.role,
+        branchId: staff.branchId,
+        shopName: clampStr(shopName, 120, 'ab mobil.com'),
+        active: Boolean(staff.active),
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(inviteRef, {
+        staffName: safeName,
+        staffEmail: normalizedEmail,
+        role: staff.role,
+        branchId: staff.branchId,
+        shopName: clampStr(shopName, 120, 'ab mobil.com'),
+        active: Boolean(staff.active),
+      });
+    }
+    await batch.commit();
+    return inviteCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `staff_invites/${inviteCode}`);
+  }
+}
+
+export async function updateStaffActiveDoc(
+  uid: string,
+  staffId: string,
+  active: boolean,
+  inviteCode?: string
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'staff_members', staffId), { active });
+    if (inviteCode) {
+      const inviteRef = doc(db, 'staff_invites', inviteCode);
+      const inviteSnap = await getDoc(inviteRef);
+      if (inviteSnap.exists()) {
+        batch.update(inviteRef, { active });
+      }
+    }
+    const membersSnap = await getDocs(
+      query(
+        collection(db, 'workspace_members'),
+        where('ownerId', '==', uid),
+        where('staffId', '==', staffId)
+      )
+    );
+    membersSnap.docs.forEach((memberDoc) => {
+      batch.update(memberDoc.ref, { active });
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `staff_members/${staffId}`);
   }
@@ -780,3 +1001,290 @@ export async function saveShopSettingsDoc(uid: string, settings: ShopSettings): 
     handleFirestoreError(error, OperationType.WRITE, `shop_settings/${id}`);
   }
 }
+
+export async function updateCategoryDoc(
+  categoryId: string,
+  updates: Omit<Category, 'id'>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'categories', categoryId), {
+      nameEn: clampStr(updates.nameEn, 80),
+      nameAm: clampStr(updates.nameAm, 80, updates.nameEn),
+      trackingType: updates.trackingType,
+      description: clampStr(updates.description, 240),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `categories/${categoryId}`);
+  }
+}
+
+export async function deleteCategoryDoc(categoryId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'categories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `categories/${categoryId}`);
+  }
+}
+
+export async function updateBrandDoc(brandId: string, updates: Omit<Brand, 'id'>): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'brands', brandId), {
+      name: clampStr(updates.name, 80),
+      country: clampStr(updates.country, 80),
+      supportNote: clampStr(updates.supportNote, 200),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `brands/${brandId}`);
+  }
+}
+
+export async function deleteBrandDoc(brandId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'brands', brandId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `brands/${brandId}`);
+  }
+}
+
+export async function updateProductDoc(
+  productId: string,
+  updates: Omit<Product, 'id' | 'createdAt' | 'isDemoRecord' | 'trackingType'>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'products', productId), {
+      branchId: updates.branchId,
+      name: clampStr(updates.name, 160),
+      sku: clampStr(updates.sku, 64),
+      brandId: updates.brandId,
+      categoryId: updates.categoryId,
+      model: clampStr(updates.model, 80, '-'),
+      color: clampStr(updates.color, 60, '-'),
+      ram: clampStr(updates.ram, 32, '-'),
+      storage: clampStr(updates.storage, 32, '-'),
+      purchasePrice: Math.max(0, Number(updates.purchasePrice) || 0),
+      sellingPrice: Math.max(0, Number(updates.sellingPrice) || 0),
+      barcode: clampStr(updates.barcode, 64),
+      imageUrl: clampStr(updates.imageUrl, 400),
+      stockQuantity: Math.max(0, Number(updates.stockQuantity) || 0),
+      lowStockThreshold: Math.max(1, Number(updates.lowStockThreshold) || 2),
+      dualSim: Boolean(updates.dualSim),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `products/${productId}`);
+  }
+}
+
+export async function deleteProductDoc(productId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'products', productId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `products/${productId}`);
+  }
+}
+
+export async function updateImeiUnitDoc(
+  unitId: string,
+  updates: {
+    condition: ImeiUnit['condition'];
+    costPrice: number;
+    status: ImeiStatus;
+    notes?: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'imei_units', unitId), {
+      condition: updates.condition,
+      costPrice: Math.max(0, Number(updates.costPrice) || 0),
+      status: updates.status,
+      notes: clampStr(updates.notes, 300),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `imei_units/${unitId}`);
+  }
+}
+
+export async function deleteImeiUnitAtomic(uid: string, unit: ImeiUnit): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'imei_units', unit.id));
+    if (unit.imei1) {
+      batch.delete(doc(db, 'imei_locks', `${uid}_${unit.imei1}`));
+    }
+    if (unit.imei2) {
+      batch.delete(doc(db, 'imei_locks', `${uid}_${unit.imei2}`));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `imei_units/${unit.id}`);
+  }
+}
+
+export async function updateSupplierDoc(
+  supplierId: string,
+  updates: Omit<Supplier, 'id' | 'isDemoRecord'>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'suppliers', supplierId), {
+      name: clampStr(updates.name, 140),
+      contactPerson: clampStr(updates.contactPerson, 100),
+      phone: clampStr(updates.phone, 40),
+      email: clampStr(updates.email, 160),
+      city: clampStr(updates.city, 80),
+      balancePayable: Math.max(0, Number(updates.balancePayable) || 0),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `suppliers/${supplierId}`);
+  }
+}
+
+export async function deleteSupplierDoc(supplierId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'suppliers', supplierId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `suppliers/${supplierId}`);
+  }
+}
+
+export async function updateCustomerDoc(
+  customerId: string,
+  updates: {
+    name: string;
+    phone: string;
+    email?: string;
+    address: string;
+    creditLimit: number;
+    notes?: string;
+  }
+): Promise<void> {
+  try {
+    const payload: Record<string, unknown> = {
+      name: clampStr(updates.name, 140),
+      phone: clampStr(updates.phone, 40),
+      address: clampStr(updates.address, 200),
+      creditLimit: Math.max(0, Number(updates.creditLimit) || 0),
+      email: clampStr(updates.email, 160),
+      notes: clampStr(updates.notes, 300),
+    };
+    await updateDoc(doc(db, 'customers', customerId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `customers/${customerId}`);
+  }
+}
+
+export async function deleteCustomerDoc(customerId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'customers', customerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `customers/${customerId}`);
+  }
+}
+
+export async function updateExpenseDoc(
+  expenseId: string,
+  updates: Omit<Expense, 'id' | 'isDemoRecord'>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'expenses', expenseId), {
+      branchId: updates.branchId,
+      title: clampStr(updates.title, 140),
+      category: updates.category,
+      amount: Math.max(1, Number(updates.amount) || 1),
+      date: updates.date,
+      paidBy: clampStr(updates.paidBy, 100),
+      note: clampStr(updates.note, 240),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `expenses/${expenseId}`);
+  }
+}
+
+export async function deleteExpenseDoc(expenseId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'expenses', expenseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `expenses/${expenseId}`);
+  }
+}
+
+export async function updateStaffMemberDoc(
+  uid: string,
+  staffId: string,
+  updates: Omit<AppUser, 'id' | 'isDemoRecord'>,
+  inviteCode?: string,
+  shopName = 'ab mobil.com'
+): Promise<void> {
+  const safeName = clampStr(updates.name, 120);
+  const normalizedEmail = clampStr(updates.email, 180).toLowerCase();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'staff_members', staffId), {
+      name: safeName,
+      email: normalizedEmail,
+      role: updates.role,
+      branchId: updates.branchId,
+      active: Boolean(updates.active),
+    });
+    if (inviteCode) {
+      const inviteRef = doc(db, 'staff_invites', inviteCode);
+      const inviteSnap = await getDoc(inviteRef);
+      if (inviteSnap.exists()) {
+        batch.update(inviteRef, {
+          staffName: safeName,
+          staffEmail: normalizedEmail,
+          role: updates.role,
+          branchId: updates.branchId,
+          shopName: clampStr(shopName, 120, 'ab mobil.com'),
+          active: Boolean(updates.active),
+        });
+      }
+    }
+    const membersSnap = await getDocs(
+      query(
+        collection(db, 'workspace_members'),
+        where('ownerId', '==', uid),
+        where('staffId', '==', staffId)
+      )
+    );
+    membersSnap.docs.forEach((memberDoc) => {
+      batch.update(memberDoc.ref, {
+        name: safeName,
+        email: normalizedEmail,
+        role: updates.role,
+        branchId: updates.branchId,
+        active: Boolean(updates.active),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `staff_members/${staffId}`);
+  }
+}
+
+export async function deleteStaffMemberDoc(
+  uid: string,
+  staffId: string,
+  inviteCode?: string
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'staff_members', staffId));
+    if (inviteCode) {
+      batch.delete(doc(db, 'staff_invites', inviteCode));
+    }
+    const membersSnap = await getDocs(
+      query(
+        collection(db, 'workspace_members'),
+        where('ownerId', '==', uid),
+        where('staffId', '==', staffId)
+      )
+    );
+    membersSnap.docs.forEach((memberDoc) => {
+      batch.delete(memberDoc.ref);
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `staff_members/${staffId}`);
+  }
+}
+
+

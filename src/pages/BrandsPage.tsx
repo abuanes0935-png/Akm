@@ -1,26 +1,68 @@
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
+import type { Brand } from '../types/shop';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const BrandsPage: React.FC = () => {
-  const { language, brands, products, addBrand } = useShopStore();
+  const { language, brands, products, addBrand, updateBrand, deleteBrand } = useShopStore();
   const t = translations[language];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
+  const [deletingBrand, setDeletingBrand] = useState<Brand | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [name, setName] = useState('');
   const [country, setCountry] = useState('');
   const [supportNote, setSupportNote] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingBrand(null);
+    setName('');
+    setCountry('');
+    setSupportNote('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (brand: Brand) => {
+    setEditingBrand(brand);
+    setName(brand.name);
+    setCountry(brand.country === '-' ? '' : brand.country);
+    setSupportNote(brand.supportNote === '-' ? '' : brand.supportNote);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    addBrand({ name: name.trim(), country: country.trim() || '-', supportNote: supportNote.trim() || '-' });
+    const payload = {
+      name: name.trim(),
+      country: country.trim() || '-',
+      supportNote: supportNote.trim() || '-',
+    };
+    if (editingBrand) {
+      await updateBrand(editingBrand.id, payload);
+    } else {
+      await addBrand(payload);
+    }
+    setEditingBrand(null);
     setName('');
     setCountry('');
     setSupportNote('');
     setModalOpen(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingBrand) return;
+    setIsDeleting(true);
+    try {
+      await deleteBrand(deletingBrand.id);
+      setDeletingBrand(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -32,7 +74,7 @@ export const BrandsPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -46,13 +88,35 @@ export const BrandsPage: React.FC = () => {
           const productCount = products.filter((p) => p.brandId === brand.id).length;
           return (
             <div key={brand.id} className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-display text-base font-semibold text-slate-900">{brand.name}</h3>
-                <span className="font-mono text-xs text-slate-500 tabular-nums">
-                  {productCount} SKUs
-                </span>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900">{brand.name}</h3>
+                  <span className="font-mono text-xs text-slate-500 tabular-nums">
+                    {productCount} SKUs
+                  </span>
+                </div>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(brand)}
+                    aria-label={`${t.common.edit} ${brand.name}`}
+                    title={t.common.edit}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeletingBrand(brand)}
+                    aria-label={`${t.common.delete} ${brand.name}`}
+                    title={t.common.delete}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-slate-500">Origin: {brand.country}</p>
+              <p className="mt-2 text-xs text-slate-500">Origin: {brand.country}</p>
               <p className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-700">
                 {brand.supportNote}
               </p>
@@ -61,8 +125,15 @@ export const BrandsPage: React.FC = () => {
         })}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={`${t.common.add} ${t.products.brand}`}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingBrand(null);
+        }}
+        title={`${editingBrand ? t.common.edit : t.common.add} ${t.products.brand}`}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Brand Name</label>
             <input
@@ -94,7 +165,10 @@ export const BrandsPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingBrand(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -108,6 +182,15 @@ export const BrandsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingBrand)}
+        language={language}
+        itemName={deletingBrand?.name}
+        loading={isDeleting}
+        onCancel={() => setDeletingBrand(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

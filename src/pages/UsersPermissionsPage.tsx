@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Plus, X } from 'lucide-react';
+import { Check, Copy, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
-import type { UserRole } from '../types/shop';
+import type { AppUser, UserRole } from '../types/shop';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 const ROLE_MATRIX: {
   capability: string;
@@ -20,10 +21,44 @@ const ROLE_MATRIX: {
   { capability: 'Manage Staff & Branch Settings', owner: true, manager: false, cashier: false, inventory_clerk: false },
 ];
 
+async function copyTextSafely(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export const UsersPermissionsPage: React.FC = () => {
-  const { language, users, branches, toggleUserActive, addUser } = useShopStore();
+  const {
+    language,
+    users,
+    branches,
+    toggleUserActive,
+    addUser,
+    updateUser,
+    deleteUser,
+    ensureStaffInvite,
+    getStaffInviteUrl,
+  } = useShopStore();
   const t = translations[language];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<AppUser | null>(null);
+  const [deletingUser, setDeletingUser] = useState<AppUser | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
+  const [inviteLoadingId, setInviteLoadingId] = useState<string | null>(null);
+  const [inviteShareTarget, setInviteShareTarget] = useState<{
+    user: AppUser;
+    url: string;
+  } | null>(null);
+  const [copiedInModal, setCopiedInModal] = useState(false);
 
   const [form, setForm] = useState({
     name: '',
@@ -40,18 +75,102 @@ export const UsersPermissionsPage: React.FC = () => {
     );
   }, [branches]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingUser(null);
+    setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (user: AppUser) => {
+    setEditingUser(user);
+    setForm({
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      branchId: user.branchId,
+    });
+    setModalOpen(true);
+  };
+
+  const handleCopyInvite = async (staff: AppUser) => {
+    setInviteLoadingId(staff.id);
+    try {
+      const code = await ensureStaffInvite(staff.id);
+      if (!code) return;
+      const url = getStaffInviteUrl(code);
+      const copied = await copyTextSafely(url);
+      if (copied) {
+        setCopiedUserId(staff.id);
+        window.setTimeout(() => {
+          setCopiedUserId((prev) => (prev === staff.id ? null : prev));
+        }, 2500);
+      } else {
+        setCopiedInModal(false);
+        setInviteShareTarget({ user: { ...staff, inviteCode: code }, url });
+      }
+    } finally {
+      setInviteLoadingId(null);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim() || !form.email.trim()) return;
-    addUser({
-      name: form.name.trim(),
-      email: form.email.trim(),
-      role: form.role,
-      branchId: form.branchId || branches[0]?.id || 'branch-main',
-      active: true,
-    });
-    setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
-    setModalOpen(false);
+    setIsSaving(true);
+    try {
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          role: form.role,
+          branchId: form.branchId || branches[0]?.id || 'branch-main',
+          active: editingUser.active,
+        });
+        setEditingUser(null);
+        setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+        setModalOpen(false);
+      } else {
+        const created = await addUser({
+          name: form.name.trim(),
+          email: form.email.trim(),
+          role: form.role,
+          branchId: form.branchId || branches[0]?.id || 'branch-main',
+          active: true,
+        });
+        const code = created.inviteCode || (await ensureStaffInvite(created.id));
+        setEditingUser(null);
+        setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+        setModalOpen(false);
+        if (code) {
+          const url = getStaffInviteUrl(code);
+          const copied = await copyTextSafely(url);
+          setCopiedInModal(copied);
+          setInviteShareTarget({ user: { ...created, inviteCode: code }, url });
+        }
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleCopyInModal = async () => {
+    if (!inviteShareTarget) return;
+    const copied = await copyTextSafely(inviteShareTarget.url);
+    if (copied) {
+      setCopiedInModal(true);
+      window.setTimeout(() => setCopiedInModal(false), 2500);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingUser) return;
+    setIsDeleting(true);
+    try {
+      await deleteUser(deletingUser.id);
+      setDeletingUser(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -59,11 +178,11 @@ export const UsersPermissionsPage: React.FC = () => {
       <PageHeader
         meta={`${users.length} staff profiles · ${t.demoRecordBadge}`}
         title={t.pages.users}
-        subtitle="Role-based staff accounts prepared for Phase 2 Supabase Auth & Row-Level Security."
+        subtitle="Role-based staff accounts, direct registration links, and branch access controls."
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -87,6 +206,8 @@ export const UsersPermissionsPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {users.map((u) => {
                 const branch = branches.find((b) => b.id === u.branchId)?.name ?? '-';
+                const isCopied = copiedUserId === u.id;
+                const isLoadingInvite = inviteLoadingId === u.id;
                 return (
                   <tr key={u.id}>
                     <td className="px-5 py-3.5">
@@ -102,14 +223,51 @@ export const UsersPermissionsPage: React.FC = () => {
                         {u.active ? 'Active' : 'Suspended'}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleUserActive(u.id)}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {u.active ? 'Suspend' : 'Activate'}
-                      </button>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isLoadingInvite}
+                          onClick={() => void handleCopyInvite(u)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            isCopied
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                              : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
+                          }`}
+                        >
+                          {isCopied ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Link2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>{isCopied ? t.invite.copied : t.invite.copyLink}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleUserActive(u.id)}
+                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          {u.active ? 'Suspend' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(u)}
+                          aria-label={`${t.common.edit} ${u.name}`}
+                          title={t.common.edit}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingUser(u)}
+                          aria-label={`${t.common.delete} ${u.name}`}
+                          title={t.common.delete}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -123,7 +281,7 @@ export const UsersPermissionsPage: React.FC = () => {
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-5 py-4">
           <h2 className="font-display text-base font-semibold text-slate-900">
-            Permission Matrix (Phase 2 RLS Blueprint)
+            Permission Matrix
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -157,8 +315,16 @@ export const UsersPermissionsPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Staff Member">
-        <form onSubmit={handleSubmit} className="space-y-4">
+      {/* Create / Edit Staff Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingUser(null);
+        }}
+        title={editingUser ? `${t.common.edit} Staff Member` : 'Add Staff Member'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
             <input
@@ -170,12 +336,13 @@ export const UsersPermissionsPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Email</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Google Email</label>
             <input
               required
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="staff@gmail.com"
               className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
             />
           </div>
@@ -211,20 +378,94 @@ export const UsersPermissionsPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingUser(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSaving}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {t.common.save}
             </button>
           </div>
         </form>
       </Modal>
+
+      {/* Share Invite Link Modal */}
+      <Modal
+        open={Boolean(inviteShareTarget)}
+        onClose={() => setInviteShareTarget(null)}
+        title={t.invite.modalTitle}
+      >
+        {inviteShareTarget && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-600">{t.invite.modalDesc}</p>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <p className="font-medium text-slate-500">{t.invite.expectedEmailLabel}</p>
+              <p className="mt-0.5 font-semibold text-slate-900">
+                {inviteShareTarget.user.name} · {inviteShareTarget.user.email}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                {t.invite.linkLabel}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={inviteShareTarget.url}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-800"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInModal()}
+                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                    copiedInModal
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  {copiedInModal ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedInModal ? t.invite.copied : t.invite.copyLink}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setInviteShareTarget(null)}
+                className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {t.invite.close}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingUser)}
+        language={language}
+        itemName={deletingUser ? `${deletingUser.name} (${deletingUser.email})` : undefined}
+        loading={isDeleting}
+        onCancel={() => setDeletingUser(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

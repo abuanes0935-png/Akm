@@ -1,16 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
+import type { Customer } from '../types/shop';
 import { formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const CustomersPage: React.FC = () => {
-  const { language, customers, branches, activeBranchId, addCustomer } = useShopStore();
+  const {
+    language,
+    customers,
+    branches,
+    activeBranchId,
+    addCustomer,
+    updateCustomer,
+    deleteCustomer,
+  } = useShopStore();
   const t = translations[language];
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState<Customer | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const [form, setForm] = useState({
     branchId: branches[0]?.id ?? '',
@@ -39,21 +52,80 @@ export const CustomersPage: React.FC = () => {
     });
   }, [customers, activeBranchId, search]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingCustomer(null);
+    setForm({
+      branchId: branches[0]?.id ?? '',
+      name: '',
+      phone: '',
+      email: '',
+      address: '',
+      creditLimit: '30000',
+      notes: '',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (cust: Customer) => {
+    setEditingCustomer(cust);
+    setForm({
+      branchId: cust.branchId,
+      name: cust.name,
+      phone: cust.phone,
+      email: cust.email ?? '',
+      address: cust.address === '-' ? '' : cust.address,
+      creditLimit: String(cust.creditLimit),
+      notes: cust.notes ?? '',
+    });
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    addCustomer({
-      branchId: form.branchId || branches[0]?.id || 'branch-main',
-      name: form.name.trim(),
-      phone: form.phone.trim(),
-      email: form.email.trim() || undefined,
-      address: form.address.trim() || '-',
-      creditLimit: Number(form.creditLimit) || 0,
-      outstandingDebt: 0,
-      notes: form.notes.trim() || undefined,
+    if (editingCustomer) {
+      await updateCustomer(editingCustomer.id, {
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim() || undefined,
+        address: form.address.trim() || '-',
+        creditLimit: Number(form.creditLimit) || 0,
+        notes: form.notes.trim() || undefined,
+      });
+    } else {
+      await addCustomer({
+        branchId: form.branchId || branches[0]?.id || 'branch-main',
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim() || undefined,
+        address: form.address.trim() || '-',
+        creditLimit: Number(form.creditLimit) || 0,
+        outstandingDebt: 0,
+        notes: form.notes.trim() || undefined,
+      });
+    }
+    setEditingCustomer(null);
+    setForm({
+      branchId: branches[0]?.id ?? '',
+      name: '',
+      phone: '',
+      email: '',
+      address: '',
+      creditLimit: '30000',
+      notes: '',
     });
-    setForm({ branchId: branches[0]?.id ?? '', name: '', phone: '', email: '', address: '', creditLimit: '30000', notes: '' });
     setModalOpen(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingCustomer) return;
+    setIsDeleting(true);
+    try {
+      await deleteCustomer(deletingCustomer.id);
+      setDeletingCustomer(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -65,7 +137,7 @@ export const CustomersPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -93,7 +165,8 @@ export const CustomersPage: React.FC = () => {
                 <th className="px-5 py-3">Customer</th>
                 <th className="px-4 py-3">Phone / Address</th>
                 <th className="px-4 py-3 text-right">Credit Limit</th>
-                <th className="px-5 py-3 text-right">Outstanding Debt</th>
+                <th className="px-4 py-3 text-right">Outstanding Debt</th>
+                <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -110,10 +183,32 @@ export const CustomersPage: React.FC = () => {
                   <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
                     {formatETB(c.creditLimit, language)}
                   </td>
-                  <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
+                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
                     <span className={c.outstandingDebt > 0 ? 'text-red-700' : 'text-emerald-700'}>
                       {formatETB(c.outstandingDebt, language)}
                     </span>
+                  </td>
+                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(c)}
+                        aria-label={`${t.common.edit} ${c.name}`}
+                        title={t.common.edit}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingCustomer(c)}
+                        aria-label={`${t.common.delete} ${c.name}`}
+                        title={t.common.delete}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -122,8 +217,15 @@ export const CustomersPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Register Customer">
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingCustomer(null);
+        }}
+        title={editingCustomer ? `${t.common.edit} Customer` : 'Register Customer'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
@@ -156,7 +258,16 @@ export const CustomersPage: React.FC = () => {
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Email</label>
+              <input
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
               <input
                 type="text"
@@ -165,11 +276,23 @@ export const CustomersPage: React.FC = () => {
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">Notes</label>
+              <input
+                type="text"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingCustomer(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -183,6 +306,15 @@ export const CustomersPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingCustomer)}
+        language={language}
+        itemName={deletingCustomer ? `${deletingCustomer.name} (${deletingCustomer.phone})` : undefined}
+        loading={isDeleting}
+        onCancel={() => setDeletingCustomer(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

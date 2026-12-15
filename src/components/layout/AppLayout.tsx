@@ -28,6 +28,7 @@ import {
 import { useShopStore } from '../../context/ShopStoreContext';
 import { translations } from '../../i18n/translations';
 import type { PageId } from '../../types/shop';
+import { AiAssistantDrawer } from '../ai/AiAssistantDrawer';
 
 interface NavGroup {
   labelKey: keyof typeof translations.en.navGroups;
@@ -93,6 +94,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     resetDemoSession,
     persistenceMode,
     isLoadingData,
+    inviteNotice,
+    clearInviteNotice,
   } = useShopStore();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -294,6 +297,32 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
         {/* Viewport content */}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {inviteNotice && (
+            <div
+              className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                inviteNotice.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+            >
+              <span>
+                {inviteNotice.type === 'success'
+                  ? `${t.invite.joinedSuccess} ${inviteNotice.detail ?? ''}`
+                  : inviteNotice.code === 'email_mismatch'
+                  ? `${t.invite.emailMismatch} ${inviteNotice.detail ?? ''}`
+                  : t.invite.inviteInvalid}
+              </span>
+              <button
+                type="button"
+                onClick={clearInviteNotice}
+                aria-label="Dismiss notification"
+                className="rounded-lg p-1 hover:bg-black/5"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {isLoadingData ? (
             <div className="space-y-4">
               <div className="h-16 animate-pulse rounded-xl border border-slate-200 bg-white" />
@@ -308,6 +337,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           )}
         </main>
       </div>
+
+      <AiAssistantDrawer />
     </div>
   );
 };

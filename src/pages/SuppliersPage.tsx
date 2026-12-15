@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
+import type { Supplier } from '../types/shop';
 import { formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const SuppliersPage: React.FC = () => {
-  const { language, suppliers, addSupplier } = useShopStore();
+  const { language, suppliers, addSupplier, updateSupplier, deleteSupplier } = useShopStore();
   const t = translations[language];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [deletingSupplier, setDeletingSupplier] = useState<Supplier | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [form, setForm] = useState({
     name: '',
     contactPerson: '',
@@ -19,19 +24,69 @@ export const SuppliersPage: React.FC = () => {
     balancePayable: '0',
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingSupplier(null);
+    setForm({
+      name: '',
+      contactPerson: '',
+      phone: '',
+      email: '',
+      city: 'Addis Ababa',
+      balancePayable: '0',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (sup: Supplier) => {
+    setEditingSupplier(sup);
+    setForm({
+      name: sup.name,
+      contactPerson: sup.contactPerson === '-' ? '' : sup.contactPerson,
+      phone: sup.phone === '-' ? '' : sup.phone,
+      email: sup.email === '-' ? '' : sup.email,
+      city: sup.city === '-' ? 'Addis Ababa' : sup.city,
+      balancePayable: String(sup.balancePayable),
+    });
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    addSupplier({
+    const payload = {
       name: form.name.trim(),
       contactPerson: form.contactPerson.trim() || '-',
       phone: form.phone.trim() || '-',
       email: form.email.trim() || '-',
       city: form.city.trim() || '-',
       balancePayable: Number(form.balancePayable) || 0,
+    };
+    if (editingSupplier) {
+      await updateSupplier(editingSupplier.id, payload);
+    } else {
+      await addSupplier(payload);
+    }
+    setEditingSupplier(null);
+    setForm({
+      name: '',
+      contactPerson: '',
+      phone: '',
+      email: '',
+      city: 'Addis Ababa',
+      balancePayable: '0',
     });
-    setForm({ name: '', contactPerson: '', phone: '', email: '', city: 'Addis Ababa', balancePayable: '0' });
     setModalOpen(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingSupplier) return;
+    setIsDeleting(true);
+    try {
+      await deleteSupplier(deletingSupplier.id);
+      setDeletingSupplier(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -43,7 +98,7 @@ export const SuppliersPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -60,7 +115,8 @@ export const SuppliersPage: React.FC = () => {
                 <th className="px-5 py-3">Supplier Name</th>
                 <th className="px-4 py-3">Contact</th>
                 <th className="px-4 py-3">City</th>
-                <th className="px-5 py-3 text-right">Balance Payable</th>
+                <th className="px-4 py-3 text-right">Balance Payable</th>
+                <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -75,8 +131,30 @@ export const SuppliersPage: React.FC = () => {
                     <p className="font-mono text-xs text-slate-500">{s.phone}</p>
                   </td>
                   <td className="px-4 py-3.5 text-xs text-slate-600">{s.city}</td>
-                  <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                     {formatETB(s.balancePayable, language)}
+                  </td>
+                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(s)}
+                        aria-label={`${t.common.edit} ${s.name}`}
+                        title={t.common.edit}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingSupplier(s)}
+                        aria-label={`${t.common.delete} ${s.name}`}
+                        title={t.common.delete}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -85,8 +163,15 @@ export const SuppliersPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Supplier">
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingSupplier(null);
+        }}
+        title={editingSupplier ? `${t.common.edit} Supplier` : 'Add Supplier'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">Company Name</label>
@@ -134,11 +219,26 @@ export const SuppliersPage: React.FC = () => {
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Balance Payable (ETB)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={form.balancePayable}
+                onChange={(e) => setForm({ ...form, balancePayable: e.target.value })}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => {
+                setModalOpen(false);
+                setEditingSupplier(null);
+              }}
               className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
@@ -152,6 +252,15 @@ export const SuppliersPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingSupplier)}
+        language={language}
+        itemName={deletingSupplier?.name}
+        loading={isDeleting}
+        onCancel={() => setDeletingSupplier(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

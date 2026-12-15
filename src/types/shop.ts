@@ -218,6 +218,7 @@ export interface AppUser {
   role: UserRole;
   branchId: string;
   active: boolean;
+  inviteCode?: string;
   isDemoRecord: boolean;
 }
 

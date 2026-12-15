@@ -274,9 +274,45 @@
         "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_clerk"] },
         "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "active": { "type": "boolean" },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "name", "email", "role", "branchId", "active", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Direct staff registration invite token mapped to an owner workspace",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "staffEmail": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_clerk"] },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "staffId", "staffName", "staffEmail", "role", "branchId", "shopName", "active", "createdAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Verified staff membership binding a Google user UID to a shop owner workspace",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_clerk"] },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUid", "staffId", "inviteCode", "name", "email", "role", "branchId", "active", "joinedAt"]
     },
     "ShopSettingsDoc": {
       "title": "ShopSettingsDoc",
@@ -365,6 +401,14 @@
     "/staff_members/{staffId}": {
       "schema": { "$ref": "#/entities/StaffMember" },
       "description": "Shop staff roster"
+    },
+    "/staff_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Invite links for staff onboarding"
+    },
+    "/workspace_members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Active staff-to-shop workspace bindings"
     },
     "/shop_settings/{settingsId}": {
       "schema": { "$ref": "#/entities/ShopSettingsDoc" },

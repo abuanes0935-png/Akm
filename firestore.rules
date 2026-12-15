@@ -44,6 +44,29 @@ service cloud.firestore {
       );
     }
 
+    function isShopMember(ownerId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/workspace_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.ownerId == ownerId;
+    }
+
+    function isWorkspaceAccess(ownerId) {
+      return isVerifiedUser() && (
+        ownerId == request.auth.uid ||
+        isShopMember(ownerId) ||
+        isAdmin()
+      );
+    }
+
+    function canCheckImeiLock(lockId) {
+      return lockId.matches('^' + request.auth.uid + '_[0-9]{15}$') || (
+        exists(/databases/$(database)/documents/workspace_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.active == true &&
+        lockId.matches('^' + get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.ownerId + '_[0-9]{15}$')
+      );
+    }
+
     function isNonEmptyString(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
@@ -96,7 +119,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'nameEn', 'nameAm', 'trackingType', 'description', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'nameEn', 'nameAm', 'trackingType', 'description', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isNonEmptyString(data.nameEn, 80) &&
         isNonEmptyString(data.nameAm, 80) &&
         data.trackingType in ['imei', 'quantity'] &&
@@ -108,7 +131,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'country', 'supportNote', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'name', 'country', 'supportNote', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isNonEmptyString(data.name, 80) &&
         isBoundedString(data.country, 80) &&
         isBoundedString(data.supportNote, 200) &&
@@ -129,7 +152,7 @@ service cloud.firestore {
           'lowStockThreshold', 'dualSim', 'createdAt'
         ]) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.name, 160) &&
         isNonEmptyString(data.sku, 64) &&
@@ -154,7 +177,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'productId', 'branchId', 'imei1', 'condition', 'status', 'costPrice', 'addedAt']) &&
         data.keys().hasOnly(['ownerId', 'productId', 'branchId', 'imei1', 'imei2', 'condition', 'status', 'costPrice', 'purchaseId', 'saleId', 'notes', 'addedAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.productId) &&
         isValidId(data.branchId) &&
         isValidImei15(data.imei1) &&
@@ -172,7 +195,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'imei', 'unitId', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'imei', 'unitId', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidImei15(data.imei) &&
         isValidId(data.unitId) &&
         data.createdAt is timestamp;
@@ -182,7 +205,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'contactPerson', 'phone', 'email', 'city', 'balancePayable', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'name', 'contactPerson', 'phone', 'email', 'city', 'balancePayable', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isNonEmptyString(data.name, 140) &&
         isBoundedString(data.contactPerson, 100) &&
         isBoundedString(data.phone, 40) &&
@@ -196,7 +219,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'branchId', 'reference', 'supplierId', 'date', 'items', 'totalCost', 'paymentStatus', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'branchId', 'reference', 'supplierId', 'date', 'items', 'totalCost', 'paymentStatus', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.reference, 64) &&
         isValidId(data.supplierId) &&
@@ -211,7 +234,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'branchId', 'name', 'phone', 'address', 'creditLimit', 'outstandingDebt', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'branchId', 'name', 'phone', 'email', 'address', 'creditLimit', 'outstandingDebt', 'notes', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.name, 140) &&
         isNonEmptyString(data.phone, 40) &&
@@ -235,7 +258,7 @@ service cloud.firestore {
           'paymentMethod', 'cashierName', 'createdAt'
         ]) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.invoiceNumber, 64) &&
         (!('customerId' in data) || isBoundedString(data.customerId, 128)) &&
@@ -256,7 +279,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'branchId', 'customerId', 'amount', 'method', 'date', 'note', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'branchId', 'customerId', 'amount', 'method', 'date', 'note', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isValidId(data.customerId) &&
         (data.amount is int || data.amount is float) && data.amount > 0 &&
@@ -270,7 +293,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'branchId', 'claimNumber', 'productId', 'customerId', 'issueDescription', 'status', 'warrantyExpiry', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'branchId', 'claimNumber', 'productId', 'imeiUnitId', 'imei1', 'customerId', 'issueDescription', 'status', 'warrantyExpiry', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.claimNumber, 64) &&
         isValidId(data.productId) &&
@@ -287,7 +310,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'branchId', 'title', 'category', 'amount', 'date', 'paidBy', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'branchId', 'title', 'category', 'amount', 'date', 'paidBy', 'note', 'createdAt']) &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+        isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isNonEmptyString(data.title, 140) &&
         data.category in ['rent', 'utilities', 'salaries', 'marketing', 'logistics', 'other'] &&
@@ -300,7 +323,7 @@ service cloud.firestore {
 
     function isValidStaffMember(data) {
       return data.keys().hasAll(['ownerId', 'name', 'email', 'role', 'branchId', 'active', 'createdAt']) &&
-        data.keys().hasOnly(['ownerId', 'name', 'email', 'role', 'branchId', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'email', 'role', 'branchId', 'active', 'inviteCode', 'createdAt']) &&
         isValidId(data.ownerId) &&
         data.ownerId == request.auth.uid &&
         isNonEmptyString(data.name, 120) &&
@@ -308,7 +331,54 @@ service cloud.firestore {
         data.role in ['owner', 'manager', 'cashier', 'inventory_clerk'] &&
         isValidId(data.branchId) &&
         data.active is bool &&
+        (!('inviteCode' in data) || (isValidId(data.inviteCode) && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 64)) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['ownerId', 'staffId', 'staffName', 'staffEmail', 'role', 'branchId', 'shopName', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'staffId', 'staffName', 'staffEmail', 'role', 'branchId', 'shopName', 'active', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.staffId) &&
+        isNonEmptyString(data.staffName, 120) &&
+        isNonEmptyString(data.staffEmail, 180) &&
+        data.role in ['owner', 'manager', 'cashier', 'inventory_clerk'] &&
+        isValidId(data.branchId) &&
+        isNonEmptyString(data.shopName, 120) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceMember(data) {
+      return data.keys().hasAll(['ownerId', 'memberUid', 'staffId', 'inviteCode', 'name', 'email', 'role', 'branchId', 'active', 'joinedAt']) &&
+        data.keys().hasOnly(['ownerId', 'memberUid', 'staffId', 'inviteCode', 'name', 'email', 'role', 'branchId', 'active', 'joinedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.memberUid) &&
+        isValidId(data.staffId) &&
+        isValidId(data.inviteCode) &&
+        isNonEmptyString(data.name, 120) &&
+        isNonEmptyString(data.email, 180) &&
+        data.role in ['owner', 'manager', 'cashier', 'inventory_clerk'] &&
+        isValidId(data.branchId) &&
+        data.active is bool &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidInviteClaim(data, memberUid) {
+      return isOwner(memberUid) &&
+        data.memberUid == memberUid &&
+        data.active == true &&
+        data.joinedAt == request.time &&
+        request.auth.token.email != null &&
+        data.email == request.auth.token.email.lower() &&
+        exists(/databases/$(database)/documents/staff_invites/$(data.inviteCode)) &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.active == true &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.ownerId == data.ownerId &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.staffId == data.staffId &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.staffEmail == data.email &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.role == data.role &&
+        get(/databases/$(database)/documents/staff_invites/$(data.inviteCode)).data.branchId == data.branchId;
     }
 
     function isValidShopSettings(data) {
@@ -370,92 +440,97 @@ service cloud.firestore {
     }
 
     match /branches/{branchId} {
-      allow get: if isValidId(branchId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(branchId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(branchId) && isVerifiedUser() && isValidBranch(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(branchId) && isValidBranch(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'city', 'address', 'isPrimary']);
-      allow delete: if isValidId(branchId) && isAdmin();
+      allow delete: if isValidId(branchId) && (isDocOwner(existing()) || isAdmin());
     }
 
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(categoryId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(categoryId) && isVerifiedUser() && isValidCategory(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(categoryId) && isValidCategory(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(categoryId) && isValidCategory(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAm', 'trackingType', 'description']);
-      allow delete: if isValidId(categoryId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(categoryId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /brands/{brandId} {
-      allow get: if isValidId(brandId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(brandId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(brandId) && isVerifiedUser() && isValidBrand(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(brandId) && isValidBrand(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(brandId) && isValidBrand(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'country', 'supportNote']);
-      allow delete: if isValidId(brandId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(brandId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /products/{productId} {
-      allow get: if isValidId(productId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(productId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(productId) && isVerifiedUser() && isValidProduct(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(productId) && isValidProduct(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(productId) && isValidProduct(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['stockQuantity']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['stockQuantity', 'purchasePrice']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sellingPrice', 'purchasePrice', 'lowStockThreshold', 'color', 'model', 'ram', 'storage', 'barcode', 'imageUrl'])
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sku', 'branchId', 'brandId', 'categoryId', 'sellingPrice',
+            'purchasePrice', 'stockQuantity', 'lowStockThreshold', 'color', 'model',
+            'ram', 'storage', 'barcode', 'imageUrl', 'dualSim'
+          ])
         );
-      allow delete: if isValidId(productId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(productId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /imei_units/{unitId} {
-      allow get: if isValidId(unitId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(unitId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(unitId) && isVerifiedUser() && isValidImeiUnit(incoming()) &&
         incoming().addedAt == request.time &&
         exists(/databases/$(database)/documents/products/$(incoming().productId));
-      allow update: if isValidId(unitId) && isValidImeiUnit(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(unitId) && isValidImeiUnit(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().imei1 == existing().imei1 &&
         incoming().addedAt == existing().addedAt && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'saleId']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'condition', 'costPrice', 'notes'])
         );
-      allow delete: if isValidId(unitId) && isAdmin();
+      allow delete: if isValidId(unitId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /imei_locks/{lockId} {
       allow get: if isValidId(lockId) && isVerifiedUser() && (
-        (resource == null && lockId.matches('^' + request.auth.uid + '_[0-9]{15}$')) ||
-        (resource != null && (isDocOwner(existing()) || isAdmin()))
+        (resource == null && canCheckImeiLock(lockId)) ||
+        (resource != null && isWorkspaceAccess(existing().ownerId))
       );
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(lockId) && isVerifiedUser() && isValidImeiLock(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(lockId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(lockId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /suppliers/{supplierId} {
-      allow get: if isValidId(supplierId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(supplierId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(supplierId) && isVerifiedUser() && isValidSupplier(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(supplierId) && isValidSupplier(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(supplierId) && isValidSupplier(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactPerson', 'phone', 'email', 'city', 'balancePayable']);
-      allow delete: if isValidId(supplierId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(supplierId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /purchases/{purchaseId} {
-      allow get: if isValidId(purchaseId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(purchaseId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(purchaseId) && isVerifiedUser() && isValidPurchaseOrder(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(purchaseId) && isValidPurchaseOrder(incoming()) && isAdmin() &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
@@ -463,21 +538,21 @@ service cloud.firestore {
     }
 
     match /customers/{customerId} {
-      allow get: if isValidId(customerId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(customerId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(customerId) && isVerifiedUser() && isValidCustomer(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(customerId) && isValidCustomer(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(customerId) && isValidCustomer(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['outstandingDebt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'creditLimit', 'notes'])
         );
-      allow delete: if isValidId(customerId) && (isDocOwner(existing()) || isAdmin());
+      allow delete: if isValidId(customerId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /sales/{saleId} {
-      allow get: if isValidId(saleId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(saleId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(saleId) && isVerifiedUser() && isValidSale(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(saleId) && isValidSale(incoming()) && isAdmin() &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
@@ -485,8 +560,8 @@ service cloud.firestore {
     }
 
     match /credit_payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(paymentId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(paymentId) && isVerifiedUser() && isValidCreditPayment(incoming()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/customers/$(incoming().customerId));
@@ -495,10 +570,10 @@ service cloud.firestore {
     }
 
     match /warranties/{claimId} {
-      allow get: if isValidId(claimId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(claimId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(claimId) && isVerifiedUser() && isValidWarrantyClaim(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(claimId) && isValidWarrantyClaim(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+      allow update: if isValidId(claimId) && isValidWarrantyClaim(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
           (existing().status != 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
@@ -507,27 +582,66 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
-      allow get: if isValidId(expenseId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(expenseId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(expenseId) && isVerifiedUser() && isValidExpense(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(expenseId) && isValidExpense(incoming()) && isAdmin() &&
-        incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(expenseId) && (isDocOwner(existing()) || isAdmin());
+      allow update: if isValidId(expenseId) && isValidExpense(incoming()) && isWorkspaceAccess(existing().ownerId) &&
+        incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'title', 'category', 'amount', 'date', 'paidBy', 'note'])
+        );
+      allow delete: if isValidId(expenseId) && isWorkspaceAccess(existing().ownerId);
     }
 
     match /staff_members/{staffId} {
-      allow get: if isValidId(staffId) && (isDocOwner(existing()) || isAdmin());
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(staffId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(staffId) && isVerifiedUser() && isValidStaffMember(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(staffId) && isValidStaffMember(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'branchId', 'name']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'branchId', 'name', 'email', 'inviteCode']);
       allow delete: if isValidId(staffId) && (isDocOwner(existing()) || isAdmin());
     }
 
-    match /shop_settings/{settingsId} {
-      allow get: if isValidId(settingsId) && (isDocOwner(existing()) || isAdmin());
+    match /staff_invites/{inviteCode} {
+      allow get: if isValidId(inviteCode) && isVerifiedUser();
       allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(inviteCode) && isVerifiedUser() && isValidStaffInvite(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(inviteCode) && isValidStaffInvite(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
+        incoming().ownerId == existing().ownerId && incoming().staffId == existing().staffId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'branchId', 'staffName', 'staffEmail', 'shopName']);
+      allow delete: if isValidId(inviteCode) && (isDocOwner(existing()) || isAdmin());
+    }
+
+    match /workspace_members/{memberUid} {
+      allow get: if isValidId(memberUid) && isVerifiedUser() && (
+        isOwner(memberUid) || isDocOwner(existing()) || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        existing().memberUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(memberUid) && isValidWorkspaceMember(incoming()) && isValidInviteClaim(incoming(), memberUid);
+      allow update: if isValidId(memberUid) && isValidWorkspaceMember(incoming()) && (
+        isValidInviteClaim(incoming(), memberUid) || (
+          (isDocOwner(existing()) || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().memberUid == existing().memberUid &&
+          incoming().staffId == existing().staffId &&
+          incoming().inviteCode == existing().inviteCode &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'branchId', 'name', 'email'])
+        )
+      );
+      allow delete: if isValidId(memberUid) && (isDocOwner(existing()) || isOwner(memberUid) || isAdmin());
+    }
+
+    match /shop_settings/{settingsId} {
+      allow get: if isValidId(settingsId) && isWorkspaceAccess(existing().ownerId);
+      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(settingsId) && isVerifiedUser() && isValidShopSettings(incoming()) && incoming().updatedAt == request.time;
       allow update: if isValidId(settingsId) && isValidShopSettings(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().updatedAt == request.time &&

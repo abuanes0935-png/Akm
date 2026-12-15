@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
-import { Globe, Smartphone } from 'lucide-react';
+import { Globe, Link2, Smartphone } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 
 export const LoginPage: React.FC = () => {
-  const { language, setLanguage, users, branches, loginWithGoogleAccount, loginAsDemoUser } =
-    useShopStore();
+  const {
+    language,
+    setLanguage,
+    users,
+    branches,
+    loginWithGoogleAccount,
+    loginAsDemoUser,
+    pendingInviteCode,
+  } = useShopStore();
   const t = translations[language];
   const lt = t.login;
 
@@ -103,6 +110,13 @@ export const LoginPage: React.FC = () => {
               Sign in with your Google account to access your saved shop records.
             </p>
           </div>
+
+          {pendingInviteCode && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+              <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+              <span>{t.invite.loginBanner}</span>
+            </div>
+          )}
 
           {authError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
