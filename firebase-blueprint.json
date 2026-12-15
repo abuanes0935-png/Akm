@@ -1,0 +1,374 @@
+{
+  "entities": {
+    "UserSummary": {
+      "title": "UserSummary",
+      "description": "Public-safe user account summary without PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_clerk"] },
+        "activeBranchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "activeBranchId", "createdAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Isolated PII document for authenticated user",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Retail shop branch location",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "isPrimary": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "code", "city", "address", "isPrimary", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category defining IMEI or quantity tracking",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameAm": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "trackingType": { "type": "string", "enum": ["imei", "quantity"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nameEn", "nameAm", "trackingType", "description", "createdAt"]
+    },
+    "Brand": {
+      "title": "Brand",
+      "description": "Device or accessory manufacturer",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "supportNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "country", "supportNote", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Smartphone or accessory catalog item",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "model": { "type": "string", "maxLength": 80 },
+        "color": { "type": "string", "maxLength": 60 },
+        "ram": { "type": "string", "maxLength": 32 },
+        "storage": { "type": "string", "maxLength": 32 },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "trackingType": { "type": "string", "enum": ["imei", "quantity"] },
+        "stockQuantity": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "dualSim": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "branchId", "name", "sku", "brandId", "categoryId",
+        "model", "color", "ram", "storage", "purchasePrice", "sellingPrice",
+        "barcode", "imageUrl", "trackingType", "stockQuantity",
+        "lowStockThreshold", "dualSim", "createdAt"
+      ]
+    },
+    "ImeiUnit": {
+      "title": "ImeiUnit",
+      "description": "Individually tracked handset with 15-digit IMEI 1 and optional Dual-SIM IMEI 2",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "imei1": { "type": "string", "minLength": 15, "maxLength": 15, "pattern": "^[0-9]{15}$" },
+        "imei2": { "type": "string", "maxLength": 15, "pattern": "^([0-9]{15})?$" },
+        "condition": { "type": "string", "enum": ["brand_new", "open_box", "used"] },
+        "status": { "type": "string", "enum": ["in_stock", "sold", "reserved", "warranty_return"] },
+        "costPrice": { "type": "number" },
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "productId", "branchId", "imei1", "condition", "status", "costPrice", "addedAt"]
+    },
+    "ImeiLock": {
+      "title": "ImeiLock",
+      "description": "Atomic uniqueness lock preventing duplicate IMEI numbers across SIM slots",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "imei": { "type": "string", "minLength": 15, "maxLength": 15, "pattern": "^[0-9]{15}$" },
+        "unitId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "imei", "unitId", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Wholesale distributor or importer",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 80 },
+        "balancePayable": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "contactPerson", "phone", "email", "city", "balancePayable", "createdAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Supplier restock order",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "totalCost": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["paid", "partial", "unpaid"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "branchId", "reference", "supplierId", "date", "items", "totalCost", "paymentStatus", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Retail or sub-dealer customer with credit limit and debt balance",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 200 },
+        "creditLimit": { "type": "number" },
+        "outstandingDebt": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "branchId", "name", "phone", "address", "creditLimit", "outstandingDebt", "createdAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "POS sale invoice",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "date": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "debtAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "telebirr", "cbe_transfer", "credit"] },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "branchId", "invoiceNumber", "customerName", "date", "items",
+        "subtotal", "discount", "total", "paidAmount", "debtAmount",
+        "paymentMethod", "cashierName", "createdAt"
+      ]
+    },
+    "CreditPayment": {
+      "title": "CreditPayment",
+      "description": "Customer installment repayment entry",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["cash", "telebirr", "cbe_transfer"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "branchId", "customerId", "amount", "method", "date", "note", "createdAt"]
+    },
+    "WarrantyClaim": {
+      "title": "WarrantyClaim",
+      "description": "Device warranty service ticket",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "imeiUnitId": { "type": "string", "maxLength": 128 },
+        "imei1": { "type": "string", "maxLength": 15 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "issueDescription": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["intake", "diagnosing", "supplier_rma", "resolved"] },
+        "warrantyExpiry": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "branchId", "claimNumber", "productId", "customerId",
+        "issueDescription", "status", "warrantyExpiry", "createdAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Shop operating expense",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["rent", "utilities", "salaries", "marketing", "logistics", "other"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 64 },
+        "paidBy": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "branchId", "title", "category", "amount", "date", "paidBy", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Shop staff roster entry",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_clerk"] },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "email", "role", "branchId", "active", "createdAt"]
+    },
+    "ShopSettingsDoc": {
+      "title": "ShopSettingsDoc",
+      "description": "Shop configuration and inventory rules",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tinNumber": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["ETB"] },
+        "defaultTaxRate": { "type": "number" },
+        "allowNegativeAccessoryStock": { "type": "boolean" },
+        "enforceUniqueImei": { "type": "boolean" },
+        "activeBranchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "shopName", "tinNumber", "phone", "currency",
+        "defaultTaxRate", "allowNegativeAccessoryStock", "enforceUniqueImei",
+        "activeBranchId", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSummary" },
+      "description": "Public-safe user summary keyed by Firebase Auth UID"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private PII document for the user"
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Multi-branch shop locations"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Catalog categories"
+    },
+    "/brands/{brandId}": {
+      "schema": { "$ref": "#/entities/Brand" },
+      "description": "Hardware and accessory brands"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Registered products"
+    },
+    "/imei_units/{unitId}": {
+      "schema": { "$ref": "#/entities/ImeiUnit" },
+      "description": "Individual smartphone IMEI records"
+    },
+    "/imei_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/ImeiLock" },
+      "description": "Atomic duplicate IMEI prevention locks"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers directory"
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Supplier purchase orders"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customers and credit balances"
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "POS sales invoices"
+    },
+    "/credit_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CreditPayment" },
+      "description": "Customer credit repayment records"
+    },
+    "/warranties/{claimId}": {
+      "schema": { "$ref": "#/entities/WarrantyClaim" },
+      "description": "Warranty claims"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operating expenses"
+    },
+    "/staff_members/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Shop staff roster"
+    },
+    "/shop_settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/ShopSettingsDoc" },
+      "description": "Shop settings"
+    }
+  }
+}

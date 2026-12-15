@@ -1,0 +1,183 @@
+import React, { useState } from 'react';
+import { Globe, Smartphone } from 'lucide-react';
+import { useShopStore } from '../context/ShopStoreContext';
+import { translations } from '../i18n/translations';
+
+export const LoginPage: React.FC = () => {
+  const { language, setLanguage, users, branches, loginWithGoogleAccount, loginAsDemoUser } =
+    useShopStore();
+  const t = translations[language];
+  const lt = t.login;
+
+  const [selectedUserId, setSelectedUserId] = useState(users[0]?.id ?? 'user-1');
+  const [selectedBranchId, setSelectedBranchId] = useState('all');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const selectedUser = users.find((u) => u.id === selectedUserId) ?? users[0];
+
+  const handleGoogleLogin = async () => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const res = await loginWithGoogleAccount();
+      if (!res.ok) {
+        setAuthError(res.error ?? 'Could not complete Google Sign-In.');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleDemoSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    loginAsDemoUser(selectedUser.id, selectedBranchId);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#0F172A] lg:flex-row">
+      {/* Left Brand / Navy Panel */}
+      <div className="flex flex-col justify-between p-8 text-white lg:w-5/12 lg:p-12">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600">
+              <Smartphone className="h-5 w-5 text-white" />
+            </div>
+            <span className="font-display text-lg font-semibold tracking-tight">{t.appName}</span>
+          </div>
+
+          <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900 p-0.5">
+            <button
+              type="button"
+              onClick={() => setLanguage('en')}
+              className={`flex min-h-[32px] items-center gap-1 rounded-md px-2.5 text-xs font-medium ${
+                language === 'en' ? 'bg-blue-600 text-white' : 'text-slate-300'
+              }`}
+            >
+              <Globe className="h-3 w-3" />
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => setLanguage('am')}
+              className={`min-h-[32px] rounded-md px-2.5 text-xs font-medium ${
+                language === 'am' ? 'bg-blue-600 text-white' : 'text-slate-300'
+              }`}
+            >
+              አማ
+            </button>
+          </div>
+        </div>
+
+        <div className="my-10 max-w-md">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-white text-balance">
+            {lt.heading}
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-slate-300">{lt.subheading}</p>
+
+          <dl className="mt-8 space-y-3 border-t border-slate-800 pt-6 text-xs text-slate-300">
+            <div className="flex justify-between">
+              <dt className="text-slate-400">IMEI Architecture</dt>
+              <dd className="font-medium text-white">Dual-SIM + Duplicate Guard</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-400">Currency & Locale</dt>
+              <dd className="font-medium text-white">ETB · English & Amharic</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-400">Multi-Branch</dt>
+              <dd className="font-medium text-white">Branch-scoped Stock & POS</dd>
+            </div>
+          </dl>
+        </div>
+
+        <p className="text-xs text-slate-400">{lt.phase1Notice}</p>
+      </div>
+
+      {/* Right White Sign-in Card */}
+      <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 sm:p-10">
+        <div className="w-full max-w-md space-y-6 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-slate-900">{t.pages.login}</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Sign in with your Google account to access your saved shop records.
+            </p>
+          </div>
+
+          {authError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+              {authError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={handleGoogleLogin}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
+              />
+            </svg>
+            {signingIn ? 'Signing in...' : lt.googleSignInButton}
+          </button>
+
+          <form onSubmit={handleDemoSubmit} className="space-y-4 border-t border-slate-200 pt-5">
+            <p className="text-xs font-medium text-slate-600">{lt.demoRoleHint}</p>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {users.slice(0, 4).map((u) => {
+                const active = u.id === selectedUser?.id;
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => setSelectedUserId(u.id)}
+                    className={`rounded-lg border p-2.5 text-left transition-colors ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/70 text-slate-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <p className="truncate text-xs font-semibold">{u.name}</p>
+                    <p className="text-[11px] capitalize text-slate-500">
+                      {u.role.replace('_', ' ')}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {lt.branchLabel}
+              </label>
+              <select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              >
+                <option value="all">{t.allBranches}</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            >
+              {lt.previewDemoButton}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};

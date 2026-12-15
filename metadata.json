@@ -1,0 +1,6 @@
+{
+  "name": "Mobile Shop Manager",
+  "description": "Phase 1 Mobile Shop Management System for smartphone IMEI tracking, accessory inventory, POS sales, customer credit, and multi-branch operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
