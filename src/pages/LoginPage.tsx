@@ -23,6 +23,9 @@ export const LoginPage: React.FC = () => {
 
   const selectedUser = users.find((u) => u.id === selectedUserId) ?? users[0];
 
+  const isUnauthorizedDomain = authError?.includes('unauthorized-domain');
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
   const handleGoogleLogin = async () => {
     setAuthError(null);
     setSigningIn(true);
@@ -119,8 +122,24 @@ export const LoginPage: React.FC = () => {
           )}
 
           {authError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-              {authError}
+            <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+              <p className="font-medium">{authError}</p>
+              {isUnauthorizedDomain && currentHost && (
+                <div className="space-y-1.5 border-t border-red-200/80 pt-2 text-[11px] text-red-900">
+                  <p>
+                    {language === 'am'
+                      ? 'ይህን ዶሜይን Firebase Console → Authentication → Settings → Authorized domains ውስጥ ያክሉ:'
+                      : 'Add this domain under Firebase Console → Authentication → Settings → Authorized domains:'}
+                  </p>
+                  <input
+                    type="text"
+                    readOnly
+                    value={currentHost}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full rounded border border-red-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900"
+                  />
+                </div>
+              )}
             </div>
           )}
 
