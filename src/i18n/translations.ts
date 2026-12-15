@@ -375,8 +375,8 @@ export const translations: Record<Language, TranslationDictionary> = {
         'Hello! Ask me about today’s sales, net profit, low-stock items, IMEI inventory, or customer credit balances.',
       errorFallback: 'Could not reach the AI assistant right now.',
       quickPrompts: [
+        'List out-of-stock & remaining stock by phone name, charger, powerbank, screen, flash & battery',
         "Summarize today's sales & profit",
-        'Which items are low in stock?',
         'Total customer credit owed',
       ],
     },
@@ -579,8 +579,8 @@ export const translations: Record<Language, TranslationDictionary> = {
         'ሰላም! ስለ ዛሬው ሽያጭ፣ ትርፍ፣ አነስተኛ ክምችት፣ IMEI ስልኮች ወይም የደንበኛ ዕዳ መጠየቅ ይችላሉ።',
       errorFallback: 'AI አጋዥን አሁን ማግኘት አልተቻለም።',
       quickPrompts: [
+        'በየስልኩ ስም፣ ቻርጀር፣ ፓወርባንክ፣ ስክሪን፣ ፍላሽ፣ ባትሪ እና ያለቀ እቃ በስም ስንት እንደቀረ ንገረኝ',
         'የዛሬውን ሽያጭ እና ትርፍ አጠቃልል',
-        'ክምችታቸው ያለቀ ወይም የቀነሰ እቃዎች የትኞቹ ናቸው?',
         'ያልተከፈለ የደንበኞች ዕዳ ስንት ነው?',
       ],
     },

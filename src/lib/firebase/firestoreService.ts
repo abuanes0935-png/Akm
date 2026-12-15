@@ -334,23 +334,60 @@ export async function initializeStarterWorkspace(
       createdAt: serverTimestamp(),
     });
 
-    const catSmartphoneId = `cat-smartphones-${uid.slice(0, 6)}`;
-    const catAccessoryId = `cat-accessories-${uid.slice(0, 6)}`;
-    batch.set(doc(db, 'categories', catSmartphoneId), {
-      ownerId: uid,
-      nameEn: 'Smartphones',
-      nameAm: 'ስማርትፎኖች',
-      trackingType: 'imei',
-      description: 'IMEI-tracked smartphones (Single & Dual-SIM)',
-      createdAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'categories', catAccessoryId), {
-      ownerId: uid,
-      nameEn: 'Chargers & Audio',
-      nameAm: 'ቻርጀሮች እና የጆሮ ማዳመጫ',
-      trackingType: 'quantity',
-      description: 'Quantity-tracked mobile accessories',
-      createdAt: serverTimestamp(),
+    const suffix = uid.slice(0, 6);
+    const starterCats = [
+      {
+        id: `cat-smartphones-${suffix}`,
+        nameEn: 'Smartphones',
+        nameAm: 'ስማርትፎኖች',
+        trackingType: 'imei',
+        description: 'IMEI-tracked smartphones (Single & Dual-SIM)',
+      },
+      {
+        id: `cat-chargers-${suffix}`,
+        nameEn: 'Chargers & Cables',
+        nameAm: 'ቻርጀር እና ገመድ',
+        trackingType: 'quantity',
+        description: 'Fast wall chargers and USB cables',
+      },
+      {
+        id: `cat-powerbanks-${suffix}`,
+        nameEn: 'Powerbanks',
+        nameAm: 'ፓወርባንክ',
+        trackingType: 'quantity',
+        description: 'Portable powerbanks',
+      },
+      {
+        id: `cat-screens-${suffix}`,
+        nameEn: 'Screens & Glass',
+        nameAm: 'ስክሪን እና መከላከያ',
+        trackingType: 'quantity',
+        description: 'Replacement screens and tempered glass',
+      },
+      {
+        id: `cat-flash-${suffix}`,
+        nameEn: 'Flash Drives & Memory',
+        nameAm: 'ፍላሽ እና ሚሞሪ',
+        trackingType: 'quantity',
+        description: 'USB/OTG flash drives and memory cards',
+      },
+      {
+        id: `cat-batteries-${suffix}`,
+        nameEn: 'Phone Batteries',
+        nameAm: 'የስልክ ባትሪ',
+        trackingType: 'quantity',
+        description: 'Replacement smartphone batteries',
+      },
+    ];
+    starterCats.forEach((cat) => {
+      batch.set(doc(db, 'categories', cat.id), {
+        ownerId: uid,
+        nameEn: cat.nameEn,
+        nameAm: cat.nameAm,
+        trackingType: cat.trackingType,
+        description: cat.description,
+        createdAt: serverTimestamp(),
+      });
     });
 
     const brandSamsungId = `brand-samsung-${uid.slice(0, 6)}`;

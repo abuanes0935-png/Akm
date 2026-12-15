@@ -67,7 +67,7 @@ function serializeShopContext(raw: unknown): string {
   if (!raw || typeof raw !== 'object') return '{}';
   try {
     const serialized = JSON.stringify(raw);
-    return serialized.slice(0, 12_000);
+    return serialized.slice(0, 48_000);
   } catch {
     return '{}';
   }
@@ -104,12 +104,17 @@ async function startServer() {
 
     const systemInstruction = [
       'You are the built-in AI Shop Assistant for "ab mobil.com", a mobile phone and electronics retail management application in Ethiopia (currency: ETB).',
-      'Always base numerical answers strictly on the provided live shop snapshot JSON when answering about sales, profit, inventory, IMEI devices, customer debts, expenses, or branches.',
-      'If information is not in the snapshot, say so clearly instead of inventing figures.',
-      'Respond in concise, practical, plain text (use short bullet points with "-" if listing items, no overly long essays).',
+      'Always base numerical and stock answers strictly on the provided LIVE SHOP SNAPSHOT JSON.',
+      'Understand English, Amharic script (አማርኛ), and Amharic transliteration (e.g., "yaleqe eqa" = out of stock/low stock items, "beyeslkochu name" = by each phone name, "snt endeqere" = how many remain, "flashi" = flash drive/memory, "battrey" = battery).',
+      'When asked about stock, remaining units, phones, accessories (charger, powerbank, screen, flash, battery), or finished/low-stock items:',
+      '- ALWAYS call out each item explicitly BY ITS FULL PRODUCT NAME from allInventoryItems / smartphonesByName / outOfStockItems / lowStockItems and state its EXACT remaining quantity (e.g., "0 remaining / አልቋል" or "3 remaining / 3 ቀርቷል").',
+      '- List finished (stock = 0) and low-stock items separately and clearly by name so the shop owner immediately knows what to restock.',
+      '- Never lump items together without naming them and giving exact remaining counts unless there are none in the catalog.',
+      'If a category or item is not yet registered in the shop snapshot, clearly tell the user that no products in that category are registered yet.',
+      'Keep answers clear, structured with short "-" bullet lines, and easy to scan.',
       language === 'am'
-        ? 'Default response language: Amharic (አማርኛ), unless the user explicitly writes in English.'
-        : 'Default response language: English, unless the user writes in Amharic (or transliterated Amharic), in which case match their preferred language clearly.',
+        ? 'Default response language: Amharic (አማርኛ), unless the user explicitly asks in English.'
+        : 'Default response language: English, unless the user writes in Amharic or Amharic transliteration (in which case reply in clear Amharic).',
     ].join('\n');
 
     const transcriptBlock =
@@ -131,12 +136,19 @@ async function startServer() {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: promptInput,
-        system_instruction: systemInstruction,
-        store: false,
-      });
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          input: promptInput,
+          system_instruction: systemInstruction,
+          store: false,
+        }),
+        new Promise<never>((_resolve, reject) => {
+          setTimeout(() => {
+            reject(new Error('AI_UPSTREAM_TIMEOUT: Assistant took too long to respond.'));
+          }, 15_000);
+        }),
+      ]);
 
       const reply = interaction.output_text?.trim();
       if (!reply) {
@@ -150,12 +162,13 @@ async function startServer() {
     } catch (error) {
       const errMessage =
         error instanceof Error ? error.message : 'Failed to generate AI response.';
-      const statusCode =
-        errMessage.includes('429') || errMessage.includes('RESOURCE_EXHAUSTED')
-          ? 429
-          : errMessage.includes('403') || errMessage.includes('PERMISSION_DENIED')
-          ? 403
-          : 500;
+      const statusCode = errMessage.includes('AI_UPSTREAM_TIMEOUT')
+        ? 504
+        : errMessage.includes('429') || errMessage.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : errMessage.includes('403') || errMessage.includes('PERMISSION_DENIED')
+        ? 403
+        : 500;
       res.status(statusCode).json({ error: errMessage });
     }
   });

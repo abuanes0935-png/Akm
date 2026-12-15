@@ -14,6 +14,7 @@ export const AiAssistantDrawer: React.FC = () => {
     language,
     settings,
     branches,
+    categories,
     activeBranchId,
     products,
     imeiUnits,
@@ -37,6 +38,8 @@ export const AiAssistantDrawer: React.FC = () => {
     const matchesBranch = (branchId: string) =>
       activeBranchId === 'all' || branchId === activeBranchId;
 
+    const categoryById = new Map(categories.map((c) => [c.id, c]));
+
     const scopedSales = sales.filter((s) => matchesBranch(s.branchId));
     const todaysSales = scopedSales.filter((s) => s.date.startsWith(todayDate));
     const todaysSalesTotal = todaysSales.reduce((sum, s) => sum + s.total, 0);
@@ -51,14 +54,29 @@ export const AiAssistantDrawer: React.FC = () => {
     const allSalesTotal = scopedSales.reduce((sum, s) => sum + s.total, 0);
 
     const scopedProducts = products.filter((p) => matchesBranch(p.branchId));
-    const lowStockItems = scopedProducts
-      .map((p) => ({
+    const allInventoryItems = scopedProducts.slice(0, 200).map((p) => {
+      const stock = getProductStock(p.id);
+      const cat = categoryById.get(p.categoryId);
+      const status =
+        stock <= 0 ? 'out_of_stock' : stock <= p.lowStockThreshold ? 'low_stock' : 'in_stock';
+      return {
         name: p.name,
-        stock: getProductStock(p.id),
-        threshold: p.lowStockThreshold,
-      }))
-      .filter((item) => item.stock <= item.threshold)
-      .slice(0, 15);
+        model: p.model !== '-' ? p.model : undefined,
+        category: cat ? `${cat.nameEn} (${cat.nameAm})` : 'Uncategorized',
+        trackingType: p.trackingType,
+        stock,
+        lowStockThreshold: p.lowStockThreshold,
+        sellingPriceEtb: p.sellingPrice,
+        status,
+      };
+    });
+
+    const outOfStockItems = allInventoryItems.filter((item) => item.stock <= 0);
+    const lowStockItems = allInventoryItems.filter(
+      (item) => item.stock > 0 && item.stock <= item.lowStockThreshold
+    );
+    const smartphonesByName = allInventoryItems.filter((item) => item.trackingType === 'imei');
+    const accessoriesByName = allInventoryItems.filter((item) => item.trackingType === 'quantity');
 
     const inStockPhones = imeiUnits.filter(
       (u) => matchesBranch(u.branchId) && u.status === 'in_stock'
@@ -97,7 +115,11 @@ export const AiAssistantDrawer: React.FC = () => {
       totalSalesEtb: allSalesTotal,
       totalProducts: scopedProducts.length,
       inStockPhonesImeiCount: inStockPhones,
+      outOfStockItems,
       lowStockItems,
+      smartphonesByName,
+      accessoriesByName,
+      allInventoryItems,
       totalCustomerDebtEtb: totalCustomerDebt,
       topDebtors,
       totalExpensesEtb: totalExpenses,
@@ -106,6 +128,7 @@ export const AiAssistantDrawer: React.FC = () => {
   }, [
     activeBranchId,
     branches,
+    categories,
     customers,
     expenses,
     getProductStock,

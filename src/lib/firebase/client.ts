@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
   GoogleAuthProvider,
   initializeAuth,
@@ -49,6 +50,7 @@ function createAuth(): Auth {
         browserLocalPersistence,
         inMemoryPersistence,
       ],
+      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     return getAuth(app);
@@ -59,7 +61,8 @@ export const db = createFirestore();
 export const auth = createAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
+export const signInWithGoogle = () =>
+  signInWithPopup(auth, googleAuthProvider, browserPopupRedirectResolver);
 export const logOutFirebase = () => signOut(auth);
 
 async function testConnection(): Promise<void> {

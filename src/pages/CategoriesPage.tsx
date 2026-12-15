@@ -7,6 +7,57 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
+const STANDARD_CATEGORY_PRESETS: {
+  nameEn: string;
+  nameAm: string;
+  trackingType: TrackingType;
+  description: string;
+  matchTerms: string[];
+}[] = [
+  {
+    nameEn: 'Smartphones',
+    nameAm: 'ስማርትፎኖች',
+    trackingType: 'imei',
+    description: 'IMEI-tracked smartphones (Single & Dual-SIM)',
+    matchTerms: ['smartphone', 'phone', 'ስማርትፎን'],
+  },
+  {
+    nameEn: 'Chargers & Cables',
+    nameAm: 'ቻርጀር እና ገመድ',
+    trackingType: 'quantity',
+    description: 'Fast adapters and USB charging cables',
+    matchTerms: ['charger', 'ቻርጀር'],
+  },
+  {
+    nameEn: 'Powerbanks',
+    nameAm: 'ፓወርባንክ',
+    trackingType: 'quantity',
+    description: 'Portable battery powerbanks',
+    matchTerms: ['powerbank', 'power bank', 'ፓወርባንክ'],
+  },
+  {
+    nameEn: 'Screens & Glass',
+    nameAm: 'ስክሪን እና መከላከያ',
+    trackingType: 'quantity',
+    description: 'Replacement screens and tempered glass protectors',
+    matchTerms: ['screen', 'glass', 'ስክሪን'],
+  },
+  {
+    nameEn: 'Flash Drives & Memory',
+    nameAm: 'ፍላሽ እና ሚሞሪ',
+    trackingType: 'quantity',
+    description: 'USB/OTG flash drives and microSD cards',
+    matchTerms: ['flash', 'memory', 'ፍላሽ'],
+  },
+  {
+    nameEn: 'Phone Batteries',
+    nameAm: 'የስልክ ባትሪ',
+    trackingType: 'quantity',
+    description: 'Replacement smartphone batteries',
+    matchTerms: ['battery', 'batteries', 'ባትሪ'],
+  },
+];
+
 export const CategoriesPage: React.FC = () => {
   const { language, categories, products, addCategory, updateCategory, deleteCategory } =
     useShopStore();
@@ -15,10 +66,33 @@ export const CategoriesPage: React.FC = () => {
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [addingPresetKey, setAddingPresetKey] = useState<string | null>(null);
   const [nameEn, setNameEn] = useState('');
   const [nameAm, setNameAm] = useState('');
   const [trackingType, setTrackingType] = useState<TrackingType>('quantity');
   const [description, setDescription] = useState('');
+
+  const missingPresets = STANDARD_CATEGORY_PRESETS.filter(
+    (preset) =>
+      !categories.some((cat) => {
+        const hay = `${cat.nameEn} ${cat.nameAm}`.toLowerCase();
+        return preset.matchTerms.some((term) => hay.includes(term));
+      })
+  );
+
+  const handleAddPreset = async (preset: (typeof STANDARD_CATEGORY_PRESETS)[number]) => {
+    setAddingPresetKey(preset.nameEn);
+    try {
+      await addCategory({
+        nameEn: preset.nameEn,
+        nameAm: preset.nameAm,
+        trackingType: preset.trackingType,
+        description: preset.description,
+      });
+    } finally {
+      setAddingPresetKey(null);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingCategory(null);
@@ -87,6 +161,30 @@ export const CategoriesPage: React.FC = () => {
           </button>
         }
       />
+
+      {missingPresets.length > 0 && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4">
+          <p className="text-xs font-semibold text-slate-900">
+            {language === 'am'
+              ? 'ፈጣን የምድብ መጨመሪያ (በአንድ ጠቅታ ይጨምሩ):'
+              : 'Quick-add missing shop categories:'}
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {missingPresets.map((preset) => (
+              <button
+                key={preset.nameEn}
+                type="button"
+                disabled={addingPresetKey === preset.nameEn}
+                onClick={() => void handleAddPreset(preset)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-400 hover:bg-blue-50 disabled:opacity-60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{language === 'am' ? preset.nameAm : preset.nameEn}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="overflow-x-auto">
