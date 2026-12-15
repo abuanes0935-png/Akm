@@ -13,11 +13,10 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and inlines built CSS/JS into dist/index.html
+      // so subpath or gateway-routed deployments never 404 on /assets/*.
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'copy-and-inline-dist-assets',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) {
@@ -29,6 +28,42 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+
+          const indexHtmlPath = path.join(distDir, 'index.html');
+          if (!fs.existsSync(indexHtmlPath)) {
+            return;
+          }
+
+          let html = fs.readFileSync(indexHtmlPath, 'utf8');
+
+          html = html.replace(
+            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'][^"']*\/assets\/([^"'/?#]+\.css)["'][^>]*>/gi,
+            (tag, filename: string) => {
+              const cssPath = path.join(distDir, 'assets', filename);
+              if (!fs.existsSync(cssPath)) return tag;
+              const css = fs.readFileSync(cssPath, 'utf8').replace(/<\/style/gi, '<\\/style');
+              return `<style>${css}</style>`;
+            }
+          );
+
+          let inlinedJs = '';
+          html = html.replace(
+            /<script\b[^>]*type=["']module["'][^>]*src=["'][^"']*\/assets\/([^"'/?#]+\.js)["'][^>]*><\/script>/gi,
+            (tag, filename: string) => {
+              const jsPath = path.join(distDir, 'assets', filename);
+              if (!fs.existsSync(jsPath)) return tag;
+              inlinedJs = fs
+                .readFileSync(jsPath, 'utf8')
+                .replace(/<\/(script)/gi, '<\\/$1');
+              return '';
+            }
+          );
+
+          if (inlinedJs) {
+            html = html.replace('</body>', () => `<script type="module">${inlinedJs}</script></body>`);
+          }
+
+          fs.writeFileSync(indexHtmlPath, html, 'utf8');
         },
       },
     ],
