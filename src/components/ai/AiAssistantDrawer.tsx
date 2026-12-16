@@ -14,7 +14,16 @@ import {
 } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { translations } from '../../i18n/translations';
-import { formatETB, isSameDay } from '../../utils/formatters';
+import { isSameDay } from '../../utils/formatters';
+
+function formatBirrShort(amount: number, isAm: boolean): string {
+  const isWhole = Math.abs(amount - Math.round(amount)) < 0.005;
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: isWhole ? 0 : 2,
+  }).format(isWhole ? Math.round(amount) : amount);
+  return isAm ? `${formatted} ብር` : `${formatted} birr`;
+}
 
 interface ChatMessage {
   id: string;
@@ -55,6 +64,13 @@ interface SpeechRecognitionLike {
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 const SOUND_PREF_KEY = 'ab_ai_sound';
+const MAX_AUDIO_CACHE = 20;
+const DEFAULT_TTS_SAMPLE_RATE = 24000;
+const FADE_IN_SAMPLES = 48;
+const UNDERRUN_FADE_SAMPLES = 16;
+const INITIAL_JITTER_BUFFER_SEC = 0.08;
+
+type AudioContextCtor = typeof AudioContext;
 
 function readSoundPreference(): boolean {
   if (typeof window === 'undefined') return true;
@@ -72,6 +88,57 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function getAudioContextCtor(): AudioContextCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    AudioContext?: AudioContextCtor;
+    webkitAudioContext?: AudioContextCtor;
+  };
+  return w.AudioContext ?? w.webkitAudioContext ?? null;
+}
+
+function writeAscii(view: DataView, offset: number, value: string): void {
+  for (let i = 0; i < value.length; i += 1) {
+    view.setUint8(offset + i, value.charCodeAt(i));
+  }
+}
+
+function encodePcmToWavBlob(
+  chunks: Uint8Array[],
+  sampleRate = DEFAULT_TTS_SAMPLE_RATE,
+  channels = 1
+): Blob {
+  const dataLength = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+  const bitsPerSample = 16;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const byteRate = sampleRate * blockAlign;
+
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataLength, true);
+
+  const bytes = new Uint8Array(buffer, 44);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 export const AiAssistantDrawer: React.FC = () => {
@@ -97,6 +164,7 @@ export const AiAssistantDrawer: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundPreference());
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -106,11 +174,19 @@ export const AiAssistantDrawer: React.FC = () => {
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nextStartTimeRef = useRef<number>(0);
+  const playbackTokenRef = useRef<number>(0);
   const audioAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const audioUrlCacheRef = useRef<Map<string, string>>(new Map());
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   const openRef = useRef(open);
+  const speakingMsgIdRef = useRef<string | null>(speakingMsgId);
+  const loadingAudioMsgIdRef = useRef<string | null>(loadingAudioMsgId);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -125,17 +201,94 @@ export const AiAssistantDrawer: React.FC = () => {
     openRef.current = open;
   }, [open]);
 
+  useEffect(() => {
+    speakingMsgIdRef.current = speakingMsgId;
+  }, [speakingMsgId]);
+
+  useEffect(() => {
+    loadingAudioMsgIdRef.current = loadingAudioMsgId;
+  }, [loadingAudioMsgId]);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    try {
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        const ctx = new Ctor();
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        gain.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        gainNodeRef.current = gain;
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const cacheAudioUrl = useCallback((msgId: string, blob: Blob): string => {
+    const cache = audioUrlCacheRef.current;
+    const existing = cache.get(msgId);
+    if (existing) {
+      URL.revokeObjectURL(existing);
+      cache.delete(msgId);
+    }
+    if (cache.size >= MAX_AUDIO_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) {
+        const oldestUrl = cache.get(oldestKey);
+        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+        cache.delete(oldestKey);
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    cache.set(msgId, url);
+    return url;
+  }, []);
+
   const stopSpeaking = useCallback(() => {
+    playbackTokenRef.current += 1;
     if (audioAbortRef.current) {
       audioAbortRef.current.abort();
       audioAbortRef.current = null;
     }
+    if (gainNodeRef.current && audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      try {
+        const now = audioCtxRef.current.currentTime;
+        gainNodeRef.current.gain.cancelScheduledValues(now);
+        gainNodeRef.current.gain.setValueAtTime(gainNodeRef.current.gain.value, now);
+        gainNodeRef.current.gain.linearRampToValueAtTime(0, now + 0.008);
+      } catch {
+        // Ignore gain ramp errors when audio context is inactive
+      }
+    }
+    for (const source of activeSourcesRef.current) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Ignore already-stopped source
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore already-disconnected source
+      }
+    }
+    activeSourcesRef.current.clear();
+    nextStartTimeRef.current = 0;
     if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
     }
+    speakingMsgIdRef.current = null;
+    loadingAudioMsgIdRef.current = null;
     setSpeakingMsgId(null);
     setLoadingAudioMsgId(null);
   }, []);
@@ -160,34 +313,61 @@ export const AiAssistantDrawer: React.FC = () => {
     audioUrlCacheRef.current.clear();
   }, [stopSpeaking]);
 
+  const stopChatStream = useCallback(() => {
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+      chatAbortRef.current = null;
+    }
+    setStreamingMsgId(null);
+    setIsLoading(false);
+  }, []);
+
   useEffect(() => {
     return () => {
+      stopChatStream();
       stopListening();
       clearAudioCache();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+        gainNodeRef.current = null;
+      }
     };
-  }, [clearAudioCache, stopListening]);
+  }, [clearAudioCache, stopChatStream, stopListening]);
 
   const playAudioUrl = useCallback(
-    async (msgId: string, url: string) => {
+    async (msgId: string, url: string, token: number) => {
+      if (playbackTokenRef.current !== token || !openRef.current) return;
       if (!audioRef.current) {
         audioRef.current = new Audio();
       }
       const audio = audioRef.current;
+      audio.onended = null;
+      audio.onerror = null;
       audio.pause();
       audio.src = url;
       audio.onended = () => {
+        if (playbackTokenRef.current !== token) return;
+        speakingMsgIdRef.current = null;
         setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
       };
       audio.onerror = () => {
+        if (playbackTokenRef.current !== token) return;
+        speakingMsgIdRef.current = null;
         setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
         setVoiceError(
-          isAm ? 'ድምጹን ማጫወት አልተቻለም። እንደገና ይሞክሩ።' : 'Could not play audio. Please try again.'
+          isAm ? 'ድምጹን ማጫወት አልተቻለም። እባክዎ እንደገና ይሞክሩ።' : 'Could not play audio. Please try again.'
         );
       };
+      loadingAudioMsgIdRef.current = null;
+      speakingMsgIdRef.current = msgId;
+      setLoadingAudioMsgId(null);
       setSpeakingMsgId(msgId);
       try {
         await audio.play();
       } catch (err) {
+        if (playbackTokenRef.current !== token) return;
+        speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError') {
@@ -206,29 +386,67 @@ export const AiAssistantDrawer: React.FC = () => {
     [isAm]
   );
 
+  const playUnaryTts = useCallback(
+    async (msgId: string, text: string, controller: AbortController, token: number) => {
+      const res = await fetch('/api/ai/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, language }),
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+
+      if (!res.ok) {
+        const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+        const detail = errPayload.error ? ` (${res.status})` : '';
+        setVoiceError(
+          isAm
+            ? `ድምጽ ማዘጋጀት አልተቻለም${detail}።`
+            : `Could not generate voice audio${detail}.`
+        );
+        return;
+      }
+
+      const rawBlob = await res.blob();
+      if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+
+      const audioBlob = rawBlob.type
+        ? rawBlob
+        : new Blob([rawBlob], { type: 'audio/wav' });
+      const url = cacheAudioUrl(msgId, audioBlob);
+      await playAudioUrl(msgId, url, token);
+    },
+    [cacheAudioUrl, isAm, language, playAudioUrl]
+  );
+
   const speakText = useCallback(
     async (msgId: string, text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
-      if (speakingMsgId === msgId || loadingAudioMsgId === msgId) {
+      if (speakingMsgIdRef.current === msgId || loadingAudioMsgIdRef.current === msgId) {
         stopSpeaking();
         return;
       }
 
       stopSpeaking();
       setVoiceError(null);
+      const token = playbackTokenRef.current;
+
+      // Unlock Web Audio synchronously while still inside the user gesture
+      const ctx = ensureAudioContext();
 
       const cachedUrl = audioUrlCacheRef.current.get(msgId);
       if (cachedUrl) {
-        await playAudioUrl(msgId, cachedUrl);
+        await playAudioUrl(msgId, cachedUrl, token);
         return;
       }
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setVoiceError(
           isAm
-            ? 'ድምጽ ለማመንጨት ኢንተርኔት ያስፈልጋል።'
+            ? 'አዲስ ድምጽ ለማመንጨት የኢንተርኔት ግንኙነት ያስፈልጋል።'
             : 'Internet connection is required to play new voice replies.'
         );
         return;
@@ -236,52 +454,195 @@ export const AiAssistantDrawer: React.FC = () => {
 
       const controller = new AbortController();
       audioAbortRef.current = controller;
+      loadingAudioMsgIdRef.current = msgId;
       setLoadingAudioMsgId(msgId);
 
       try {
-        const res = await fetch('/api/ai/tts', {
+        if (!ctx) {
+          await playUnaryTts(msgId, trimmed, controller, token);
+          return;
+        }
+
+        const res = await fetch('/api/ai/tts/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: trimmed, language }),
           signal: controller.signal,
         });
 
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || playbackTokenRef.current !== token) return;
 
-        if (!res.ok) {
-          const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
-          const detail = errPayload.error ? ` (${res.status})` : '';
-          setVoiceError(
-            isAm
-              ? `ድምጽ ማዘጋጀት አልተቻለም${detail}።`
-              : `Could not generate voice audio${detail}.`
-          );
+        if (!res.ok || !res.body) {
+          if (res.status === 429) {
+            setVoiceError(
+              isAm
+                ? 'የዛሬው የድምጽ አገልግሎት ገደብ ተጠናቋል። መልሱን በጽሁፍ ማንበብ ይችላሉ።'
+                : 'Daily voice limit reached. You can still read the text reply.'
+            );
+            return;
+          }
+          if (res.status === 403 || res.status === 400 || res.status === 504) {
+            setVoiceError(
+              isAm
+                ? `ድምጽ ማዘጋጀት አልተቻለም (${res.status})። እባክዎ ትንሽ ቆይተው ይሞክሩ።`
+                : `Voice request unavailable (${res.status}). Please try again shortly.`
+            );
+            return;
+          }
+          await playUnaryTts(msgId, trimmed, controller, token);
           return;
         }
 
-        const rawBlob = await res.blob();
-        if (controller.signal.aborted) return;
+        const headerRate = Number(res.headers.get('X-Audio-Sample-Rate'));
+        const sampleRate =
+          Number.isFinite(headerRate) && headerRate >= 8000 && headerRate <= 96000
+            ? headerRate
+            : DEFAULT_TTS_SAMPLE_RATE;
 
-        const audioBlob = rawBlob.type
-          ? rawBlob
-          : new Blob([rawBlob], { type: 'audio/wav' });
-        const url = URL.createObjectURL(audioBlob);
+        const reader = res.body.getReader();
+        const pcmChunks: Uint8Array[] = [];
+        let pendingByte: number | null = null;
+        let started = false;
+        let streamDone = false;
+        let blockedByAutoplay = false;
 
-        if (audioUrlCacheRef.current.size >= 20) {
-          const oldestKey = audioUrlCacheRef.current.keys().next().value;
-          if (oldestKey) {
-            const oldestUrl = audioUrlCacheRef.current.get(oldestKey);
-            if (oldestUrl) URL.revokeObjectURL(oldestUrl);
-            audioUrlCacheRef.current.delete(oldestKey);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            if (controller.signal.aborted || playbackTokenRef.current !== token || !openRef.current) {
+              await reader.cancel().catch(() => {});
+              return;
+            }
+
+            let combined: Uint8Array;
+            if (pendingByte !== null) {
+              combined = new Uint8Array(value.byteLength + 1);
+              combined[0] = pendingByte;
+              combined.set(value, 1);
+              pendingByte = null;
+            } else {
+              combined = value;
+            }
+
+            const alignedLength = combined.byteLength - (combined.byteLength % 2);
+            if (combined.byteLength % 2 === 1) {
+              pendingByte = combined[combined.byteLength - 1];
+            }
+            if (alignedLength < 2) continue;
+
+            const alignedBytes = combined.slice(0, alignedLength);
+            pcmChunks.push(alignedBytes);
+
+            if (blockedByAutoplay) continue;
+
+            const frameCount = alignedLength / 2;
+            const dataView = new DataView(
+              alignedBytes.buffer,
+              alignedBytes.byteOffset,
+              alignedBytes.byteLength
+            );
+            const audioBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+            const channelData = audioBuffer.getChannelData(0);
+            for (let i = 0; i < frameCount; i += 1) {
+              channelData[i] = dataView.getInt16(i * 2, true) / 32768;
+            }
+
+            if (!started) {
+              if (ctx.state === 'suspended') {
+                await ctx.resume().catch(() => {});
+              }
+              if (controller.signal.aborted || playbackTokenRef.current !== token || !openRef.current) {
+                await reader.cancel().catch(() => {});
+                return;
+              }
+              if (ctx.state === 'suspended') {
+                blockedByAutoplay = true;
+                loadingAudioMsgIdRef.current = null;
+                setLoadingAudioMsgId(null);
+                setVoiceError(
+                  isAm
+                    ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
+                    : 'Tap "Listen" below the reply to play audio.'
+                );
+                continue;
+              }
+
+              const fadeLen = Math.min(FADE_IN_SAMPLES, frameCount);
+              for (let i = 0; i < fadeLen; i += 1) {
+                channelData[i] *= i / fadeLen;
+              }
+
+              if (gainNodeRef.current) {
+                const now = ctx.currentTime;
+                gainNodeRef.current.gain.cancelScheduledValues(now);
+                gainNodeRef.current.gain.setValueAtTime(1, now);
+              }
+
+              started = true;
+              nextStartTimeRef.current = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
+              loadingAudioMsgIdRef.current = null;
+              speakingMsgIdRef.current = msgId;
+              setLoadingAudioMsgId(null);
+              setSpeakingMsgId(msgId);
+            } else if (nextStartTimeRef.current < ctx.currentTime + 0.005) {
+              const fadeLen = Math.min(UNDERRUN_FADE_SAMPLES, frameCount);
+              for (let i = 0; i < fadeLen; i += 1) {
+                channelData[i] *= i / fadeLen;
+              }
+            }
+
+            const source = ctx.createBufferSource();
+            source.buffer = audioBuffer;
+            source.connect(gainNodeRef.current ?? ctx.destination);
+
+            const startAt = Math.max(ctx.currentTime + 0.02, nextStartTimeRef.current);
+            nextStartTimeRef.current = startAt + audioBuffer.duration;
+            activeSourcesRef.current.add(source);
+
+            source.onended = () => {
+              activeSourcesRef.current.delete(source);
+              try {
+                source.disconnect();
+              } catch {
+                // Ignore already-disconnected node
+              }
+              if (
+                playbackTokenRef.current === token &&
+                streamDone &&
+                activeSourcesRef.current.size === 0
+              ) {
+                speakingMsgIdRef.current = null;
+                setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+              }
+            };
+
+            source.start(startAt);
           }
+        } finally {
+          reader.releaseLock();
         }
-        audioUrlCacheRef.current.set(msgId, url);
-        setLoadingAudioMsgId(null);
 
-        if (!openRef.current) return;
-        await playAudioUrl(msgId, url);
+        streamDone = true;
+        if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+
+        if (pcmChunks.length === 0) {
+          await playUnaryTts(msgId, trimmed, controller, token);
+          return;
+        }
+
+        cacheAudioUrl(msgId, encodePcmToWavBlob(pcmChunks, sampleRate, 1));
+
+        if (started && activeSourcesRef.current.size === 0) {
+          speakingMsgIdRef.current = null;
+          setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
+        if (playbackTokenRef.current !== token) return;
+        speakingMsgIdRef.current = null;
+        setSpeakingMsgId(null);
         setVoiceError(
           isAm ? 'የድምጽ አገልግሎት ጊዜያዊ ችግር አጋጥሞታል።' : 'Voice service is temporarily unavailable.'
         );
@@ -289,29 +650,35 @@ export const AiAssistantDrawer: React.FC = () => {
         if (audioAbortRef.current === controller) {
           audioAbortRef.current = null;
         }
-        setLoadingAudioMsgId((prev) => (prev === msgId ? null : prev));
+        if (playbackTokenRef.current === token) {
+          loadingAudioMsgIdRef.current = null;
+          setLoadingAudioMsgId((prev) => (prev === msgId ? null : prev));
+        }
       }
     },
-    [isAm, language, loadingAudioMsgId, playAudioUrl, speakingMsgId, stopSpeaking]
+    [cacheAudioUrl, ensureAudioContext, isAm, language, playAudioUrl, playUnaryTts, stopSpeaking]
   );
 
   const toggleSound = () => {
     setVoiceError(null);
-    setSoundEnabled((prev) => {
-      if (prev) {
-        stopSpeaking();
-      }
-      return !prev;
-    });
+    if (soundEnabledRef.current) {
+      stopSpeaking();
+      setSoundEnabled(false);
+    } else {
+      ensureAudioContext();
+      setSoundEnabled(true);
+    }
   };
 
   const handleCloseDrawer = () => {
+    stopChatStream();
     stopListening();
     stopSpeaking();
     setOpen(false);
   };
 
   const handleClearChat = () => {
+    stopChatStream();
     clearAudioCache();
     setVoiceError(null);
     setMessages([]);
@@ -362,8 +729,6 @@ export const AiAssistantDrawer: React.FC = () => {
     const lowStockItems = allInventoryItems.filter(
       (item) => item.stock > 0 && item.stock <= item.lowStockThreshold
     );
-    const smartphonesByName = allInventoryItems.filter((item) => item.trackingType === 'imei');
-    const accessoriesByName = allInventoryItems.filter((item) => item.trackingType === 'quantity');
 
     const inStockPhones = imeiUnits.filter(
       (u) => matchesBranch(u.branchId) && u.status === 'in_stock'
@@ -407,8 +772,6 @@ export const AiAssistantDrawer: React.FC = () => {
       inStockPhonesImeiCount: inStockPhones,
       outOfStockItems,
       lowStockItems,
-      smartphonesByName,
-      accessoriesByName,
       allInventoryItems,
       totalCustomerDebtEtb: totalCustomerDebt,
       topDebtors,
@@ -431,6 +794,42 @@ export const AiAssistantDrawer: React.FC = () => {
     warranties,
   ]);
 
+  const chatShopContext = useMemo(() => {
+    const prioritizedItems = [
+      ...shopContext.outOfStockItems,
+      ...shopContext.lowStockItems,
+      ...shopContext.allInventoryItems.filter((i) => i.status === 'in_stock'),
+    ]
+      .slice(0, 60)
+      .map((i) => ({
+        name: i.name,
+        type: i.trackingType === 'imei' ? 'phone' : 'accessory',
+        stock: i.stock,
+        price: i.sellingPriceEtb,
+      }));
+
+    return {
+      shop: shopContext.shopName,
+      branch: shopContext.activeBranch,
+      today: shopContext.todayDate,
+      todaySales: {
+        count: shopContext.todaysSalesCount,
+        total: shopContext.todaysSalesTotalEtb,
+        profit: shopContext.todaysProfitEtb,
+      },
+      allSalesTotal: shopContext.totalSalesEtb,
+      totalProducts: shopContext.totalProducts,
+      inStockPhones: shopContext.inStockPhonesImeiCount,
+      outOfStock: shopContext.outOfStockItems.slice(0, 15).map((i) => i.name),
+      lowStock: shopContext.lowStockItems.slice(0, 15).map((i) => ({ name: i.name, stock: i.stock })),
+      items: prioritizedItems,
+      totalDebt: shopContext.totalCustomerDebtEtb,
+      topDebtors: shopContext.topDebtors.slice(0, 5).map((d) => ({ name: d.name, debt: d.debtEtb })),
+      totalExpenses: shopContext.totalExpensesEtb,
+      openWarranties: shopContext.openWarrantyClaims,
+    };
+  }, [shopContext]);
+
   const buildPublicMobileShopReply = (rawText: string): string => {
     const q = rawText.trim().toLowerCase();
 
@@ -445,8 +844,8 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('service')
     ) {
       return isAm
-        ? `${shopName} የስማርትፎን እና የተጨማሪ የሞባይል ዕቃዎች መሸጫ እና ማስተዳደሪያ ሲስተም ነው።\n\nዋና አገልግሎቶቻችን፦\n• አዲስ እና ያገለገሉ ስማርትፎኖች (በ15-አሃዝ IMEI እና ባለሁለት ሲም ክትትል)\n• ኦሪጂናል ቻርጀር፣ ፓወርባንክ፣ ስክሪን መከላከያ፣ ፍላሽ፣ ሚሞሪ እና የስልክ ባትሪዎች\n• ፈጣን የሽያጭ መስኮት (POS)፣ ደረሰኝ እና የብድር/ክፍያ ክትትል\n• የዋስትና እና የጥገና ጥያቄ አስተዳደር`
-        : `${shopName} is a mobile phone and electronics retail shop and management platform.\n\nWhat we offer:\n• Brand-new and pre-owned smartphones (tracked with 15-digit single & dual-SIM IMEI)\n• Chargers, powerbanks, screens & tempered glass, flash drives, and phone batteries\n• Fast POS checkout, receipts, and customer credit tracking\n• Warranty verification and service intake tracking`;
+        ? `${shopName} የስማርትፎን እና የሞባይል ተጨማሪ ዕቃዎች መሸጫና ማስተዳደሪያ ሱቅ ነው።\n\nዋና አገልግሎቶቻችን፦\n- አዲስና ያገለገሉ ስማርትፎኖች በ15-አሃዝ IMEI ክትትል\n- ኦሪጂናል ቻርጀር፣ ፓወርባንክ፣ ስክሪን መከላከያ፣ ፍላሽ እና ባትሪ\n- ፈጣን ሽያጭ፣ ደረሰኝ እና የደንበኛ ብድር ክትትል\n- የዋስትና እና የጥገና አገልግሎት`
+        : `${shopName} is a mobile phone and electronics shop and management platform.\n\nWhat we offer:\n- New and pre-owned smartphones with 15-digit IMEI tracking\n- Chargers, powerbanks, screen protectors, flash drives, and batteries\n- Fast POS checkout, receipts, and customer credit tracking\n- Warranty verification and service tracking`;
     }
 
     if (
@@ -465,8 +864,8 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('accessories')
     ) {
       return isAm
-        ? `በ${shopName} የሚገኙ ዋና ዋና ምርቶች፦\n• ስማርትፎኖች (Samsung፣ Apple፣ Xiaomi፣ Tecno እና ሌሎችም)\n• ፈጣን ቻርጀሮች እና የUSB ገመዶች\n• ፓወርባንኮች\n• ስክሪኖች እና የመስታወት መከላከያዎች\n• ፍላሽ ድራይቮች እና ሚሞሪ ካርዶች\n• የስልክ ባትሪዎች እና ኢርባድስ\n\nየቀረውን ቀጥታ ብዛት እና ዋጋ ለማየት እባክዎ በGoogle ይግቡ።`
-        : `Main product categories at ${shopName}:\n• Smartphones (Samsung, Apple, Xiaomi, Tecno, and more)\n• Fast chargers and USB cables\n• Powerbanks\n• Replacement screens and tempered glass\n• Flash drives and memory cards\n• Phone batteries and wireless earbuds\n\nSign in with Google to inspect live stock counts and pricing.`;
+        ? `በ${shopName} የሚገኙ ዋና ምርቶች፦\n- ስማርትፎኖች (Samsung፣ Apple፣ Xiaomi፣ Tecno እና ሌሎች)\n- ፈጣን ቻርጀሮች፣ ገመዶች እና ፓወርባንኮች\n- ስክሪኖች እና የመስታወት መከላከያዎች\n- ፍላሽ ድራይቮች፣ ሚሞሪ ካርዶች፣ ባትሪዎች እና ኢርባድስ\n\nቀሪ ብዛትና ዋጋ ለማየት በGoogle ይግቡ።`
+        : `Main products at ${shopName}:\n- Smartphones (Samsung, Apple, Xiaomi, Tecno, and more)\n- Fast chargers, cables, and powerbanks\n- Screens and tempered glass protectors\n- Flash drives, memory cards, batteries, and earbuds\n\nSign in with Google to view live stock and prices.`;
     }
 
     if (
@@ -477,8 +876,8 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('repair')
     ) {
       return isAm
-        ? `እያንዳንዱ ስማርትፎን በ15-አሃዝ IMEI ቁጥሩ ተመዝግቦ ይሸጣል፤ የተደጋገመ IMEI አይፈቀድም። ስለ ዋስትና ጊዜ ወይም የጥገና ጥያቄ ለማረጋገጥ ወደ ሲስተሙ ገብተው "ዋስትና" እና "IMEI አስተዳደር" ክፍሎችን ይጠቀሙ።`
-        : `Every smartphone is tracked individually with its 15-digit IMEI (duplicate IMEIs are blocked automatically). Sign in to check warranty expiry or log a claim under Warranty and IMEI Management.`;
+        ? `እያንዳንዱ ስማርትፎን በ15-አሃዝ IMEI ቁጥሩ ተመዝግቦ ይሸጣል፤ የተደጋገመ ቁጥር አይፈቀድም። የዋስትና ጊዜ ወይም የጥገና ጥያቄ ለማየት ገብተው "ዋስትና" ክፍልን ይክፈቱ።`
+        : `Every smartphone is tracked by its 15-digit IMEI, and duplicates are blocked automatically. Sign in to check warranty expiry or open a claim under Warranty.`;
     }
 
     if (
@@ -493,8 +892,8 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('register')
     ) {
       return isAm
-        ? `የሱቅ ባለቤት ከሆኑ "በ Google ይግቡ" የሚለውን ተጭነው መረጃዎን በቋሚነት ማስቀመጥ ይችላሉ። ሰራተኛ ከሆኑ ባለቤቱ የላከልዎትን የግብዣ ሊንክ ከፍተው በተጋበዙበት Google ኢሜይል ይግቡ። ስርዓቱን ለመሞከር ብቻ ከፈለጉ "ጊዜያዊ ሙከራ" የሚለውን መጠቀም ይችላሉ።`
-        : `Shop owners can click "Sign in with Google" to save store records permanently. Staff members should open the invitation link shared by their owner and sign in using the exact invited Google email. You can also try the temporary local demo preview below.`;
+        ? `የሱቅ ባለቤት ከሆኑ "በ Google ይግቡ" የሚለውን ይጫኑ። ሰራተኛ ከሆኑ ባለቤቱ የላከልዎትን የግብዣ ሊንክ ከፍተው በተጋበዙበት Google ኢሜይል ይግቡ። ለሙከራ "ጊዜያዊ ሙከራ" መጠቀም ይችላሉ።`
+        : `Shop owners can click "Sign in with Google" to save store data permanently. Staff members should open their invite link and sign in with the invited Google email. You can also try the local demo preview below.`;
     }
 
     if (
@@ -507,17 +906,23 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('branch')
     ) {
       return isAm
-        ? `ለተጨማሪ መረጃ የ${shopName}ን ዋና ቅርንጫፍ ወይም የሱቁን አስተዳዳሪ በቀጥታ ያነጋግሩ። የሱቁን ስልክ ቁጥር እና ቅርንጫፎች ባለቤቱ ከገባ በኋላ በ"ቅንብሮች" ገጽ ማስተካከል ይችላል።`
-        : `For inquiries, please contact the ${shopName} main branch or shop administrator directly. Once signed in, the shop owner can update phone numbers and branch locations under Settings.`;
+        ? `ለተጨማሪ መረጃ የ${shopName}ን ዋና ቅርንጫፍ ወይም የሱቁን ባለቤት ያነጋግሩ። ስልክ ቁጥርና አድራሻ ከገቡ በኋላ በ"ቅንብሮች" ገጽ ማስተካከል ይቻላል።`
+        : `For more details, please contact the ${shopName} main branch or shop owner directly. Phone numbers and branch locations can be updated under Settings after signing in.`;
     }
 
     return isAm
-      ? `ሰላም! እንኳን ወደ ${shopName} ሞባይል ሱቅ በደህና መጡ። ስለ ሱቁ አገልግሎቶች፣ ስልኮች እና ተጨማሪ ዕቃዎች፣ IMEI/ዋስትና ወይም የሰራተኛ መግቢያ መጠየቅ ይችላሉ። ከታች ያሉትን ፈጣን ቁልፎች ይጫኑ።`
-      : `Hello! Welcome to ${shopName} mobile shop. Ask me about our shop services, smartphones & accessories, IMEI/warranty, or how to sign in as an owner or staff member using the quick buttons below.`;
+      ? `ሰላም! እንኳን ወደ ${shopName} በደህና መጡ። ስለ ሱቁ አገልግሎት፣ ምርቶች፣ ዋስትና ወይም አገባብ መጠየቅ ይችላሉ። ከታች ያሉትን ፈጣን ቁልፎች ይምረጡ።`
+      : `Hello! Welcome to ${shopName}. Ask me about our services, products, warranty, or signing in, or tap one of the quick buttons below.`;
   };
 
   const buildLocalLiveReply = (rawText: string): string => {
     const q = rawText.trim().toLowerCase();
+
+    if (/^(ሰላም|ሀይ|ሄሎ|hi|hello|hey|selam)[!?.]*$/i.test(q)) {
+      return isAm
+        ? 'ሰላም! ዛሬ በምን ልርዳዎት? ስለ ሽያጭ፣ ቀሪ ክምችት ወይም የደንበኛ ዕዳ መጠየቅ ይችላሉ።'
+        : 'Hello! How can I help you today? You can ask about sales, stock, or customer credit.';
+    }
 
     if (
       q.includes('ስለ') ||
@@ -530,25 +935,30 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('ቅርንጫፍ') ||
       q.includes('branch')
     ) {
-      const branchList =
-        branches.length > 0
-          ? branches.map((b) => `• ${b.name}${b.city ? ` (${b.city})` : ''}`).join('\n')
-          : isAm
-          ? '• ገና ቅርንጫፍ አልተመዘገበም'
-          : '• No branches configured yet';
-      const phoneLine =
+      const branchNames = branches.map((b) => (b.city ? `${b.name} (${b.city})` : b.name));
+      const phonePart =
         settings.phone && persistenceMode !== 'demo'
           ? isAm
-            ? `\nስልክ፦ ${settings.phone}`
-            : `\nPhone: ${settings.phone}`
+            ? ` ስልክ ቁጥራችን ${settings.phone} ነው።`
+            : ` You can reach us at ${settings.phone}.`
           : '';
-      return isAm
-        ? `${shopName} — የሞባይል እና ኤሌክትሮኒክስ ሱቅ${phoneLine}\n\nቅርንጫፎች፦\n${branchList}\n\nጠቅላላ የተመዘገቡ ምርቶች፦ ${shopContext.totalProducts}\nክምችት ውስጥ ያሉ ስልኮች (IMEI)፦ ${shopContext.inStockPhonesImeiCount}\nክፍት የዋስትና ጥያቄዎች፦ ${shopContext.openWarrantyClaims}`
-        : `${shopName} — Mobile Phone & Electronics Shop${phoneLine}\n\nBranches:\n${branchList}\n\nTotal registered products: ${shopContext.totalProducts}\nIn-stock smartphones (IMEI): ${shopContext.inStockPhonesImeiCount}\nOpen warranty claims: ${shopContext.openWarrantyClaims}`;
+      if (isAm) {
+        const branchSentence =
+          branchNames.length > 0
+            ? `አሁን ${branchNames.join(' እና ')} ${branchNames.length === 1 ? 'ቅርንጫፍ አለን' : 'ቅርንጫፎች አሉን'}።`
+            : 'ገና ቅርንጫፍ አልተመዘገበም።';
+        return `${shopName} የስማርትፎንና የሞባይል ተጨማሪ ዕቃዎች ሱቅ ነው። ${branchSentence} በጠቅላላው ${shopContext.totalProducts} ምርቶች የተመዘገቡ ሲሆን ${shopContext.inStockPhonesImeiCount} ስልኮች በክምችት ውስጥ ይገኛሉ፤ ${shopContext.openWarrantyClaims} ክፍት የዋስትና ጥያቄዎችም አሉ።${phonePart}`;
+      }
+      const branchSentence =
+        branchNames.length > 0
+          ? `We currently operate ${branchNames.join(' and ')}.`
+          : 'No branches are configured yet.';
+      return `${shopName} is a mobile phone and electronics shop. ${branchSentence} There are ${shopContext.totalProducts} registered products, ${shopContext.inStockPhonesImeiCount} smartphones in stock, and ${shopContext.openWarrantyClaims} open warranty claims.${phonePart}`;
     }
 
     if (
       q.includes('ያለቀ') ||
+      q.includes('ያለቁ') ||
       q.includes('ክምችት') ||
       q.includes('ስንት') ||
       q.includes('ቀር') ||
@@ -572,32 +982,45 @@ export const AiAssistantDrawer: React.FC = () => {
     ) {
       if (shopContext.allInventoryItems.length === 0) {
         return isAm
-          ? 'በዚህ ቅርንጫፍ ገና ምንም ምርት አልተመዘገበም። በ"ምርቶች" ገጽ ስልኮችን እና ተጨማሪ ዕቃዎችን ይመዝግቡ።'
+          ? 'በዚህ ቅርንጫፍ ገና ምንም ምርት አልተመዘገበም። በ"ምርቶች" ገጽ ስልኮችንና ተጨማሪ ዕቃዎችን ይጨምሩ።'
           : 'No products are registered yet in this branch. Add smartphones and accessories on the Products page.';
       }
-      const outLines =
-        shopContext.outOfStockItems.length > 0
-          ? shopContext.outOfStockItems
-              .map((i) => (isAm ? `• ${i.name} — 0 (አልቋል)` : `• ${i.name} — 0 (Out of stock)`))
-              .join('\n')
-          : isAm
-          ? '• የለም'
-          : '• None';
-      const lowLines =
-        shopContext.lowStockItems.length > 0
-          ? shopContext.lowStockItems
-              .map((i) => (isAm ? `• ${i.name} — ${i.stock} ፍሬ ቀርቷል` : `• ${i.name} — ${i.stock} left`))
-              .join('\n')
-          : isAm
-          ? '• የለም'
-          : '• None';
-      const allLines = shopContext.allInventoryItems
-        .slice(0, 25)
-        .map((i) => (isAm ? `• ${i.name} — ${i.stock} ፍሬ` : `• ${i.name} — ${i.stock} left`))
-        .join('\n');
-      return isAm
-        ? `ያለቁ ዕቃዎች (0)፦\n${outLines}\n\nአነስተኛ ክምችት ያላቸው፦\n${lowLines}\n\nየተመዘገቡ ምርቶች ቀሪ ብዛት (${shopContext.activeBranch})፦\n${allLines}`
-        : `Out of stock (0):\n${outLines}\n\nLow stock:\n${lowLines}\n\nRemaining stock (${shopContext.activeBranch}):\n${allLines}`;
+      const out = shopContext.outOfStockItems;
+      const low = shopContext.lowStockItems;
+      if (isAm) {
+        const sentences: string[] = [];
+        if (out.length === 0) {
+          sentences.push('አሁን ሙሉ በሙሉ ያለቀ ዕቃ የለም።');
+        } else {
+          const names = out.slice(0, 5).map((i) => i.name).join('፣ ');
+          const extra = out.length > 5 ? ` እና ሌሎች ${out.length - 5}` : '';
+          sentences.push(`ሙሉ በሙሉ ያለቁት ${names}${extra} ናቸው።`);
+        }
+        if (low.length === 0) {
+          sentences.push('አነስተኛ ክምችት ላይ የደረሰ ምርትም የለም።');
+        } else {
+          const items = low.slice(0, 5).map((i) => `${i.name} (${i.stock} ፍሬ)`).join('፣ ');
+          const extra = low.length > 5 ? ` እና ሌሎች ${low.length - 5}` : '';
+          sentences.push(`ሊያልቁ የተቃረቡት ደግሞ ${items}${extra} ስለሆኑ ማስገባት ያስፈልግዎታል።`);
+        }
+        return sentences.join(' ');
+      }
+      const sentences: string[] = [];
+      if (out.length === 0) {
+        sentences.push('Nothing is currently out of stock.');
+      } else {
+        const names = out.slice(0, 5).map((i) => i.name).join(', ');
+        const extra = out.length > 5 ? ` and ${out.length - 5} more` : '';
+        sentences.push(`Out of stock: ${names}${extra}.`);
+      }
+      if (low.length > 0) {
+        const items = low.slice(0, 5).map((i) => `${i.name} (${i.stock} left)`).join(', ');
+        const extra = low.length > 5 ? ` and ${low.length - 5} more` : '';
+        sentences.push(`Running low: ${items}${extra}.`);
+      } else {
+        sentences.push('No items are running low right now.');
+      }
+      return sentences.join(' ');
     }
 
     if (
@@ -612,9 +1035,16 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('revenue') ||
       q.includes('expense')
     ) {
-      return isAm
-        ? `የዛሬ ሽያጭ ማጠቃለያ (${shopContext.activeBranch})፦\n• የዛሬ ሽያጭ ብዛት፦ ${shopContext.todaysSalesCount}\n• የዛሬ ጠቅላላ ሽያጭ፦ ${formatETB(shopContext.todaysSalesTotalEtb, 'am')}\n• የዛሬ ትርፍ፦ ${formatETB(shopContext.todaysProfitEtb, 'am')}\n• ጠቅላላ የተመዘገበ ሽያጭ፦ ${formatETB(shopContext.totalSalesEtb, 'am')}\n• ጠቅላላ ወጪዎች፦ ${formatETB(shopContext.totalExpensesEtb, 'am')}`
-        : `Today's sales summary (${shopContext.activeBranch}):\n• Sales count today: ${shopContext.todaysSalesCount}\n• Today's revenue: ${formatETB(shopContext.todaysSalesTotalEtb, 'en')}\n• Today's profit: ${formatETB(shopContext.todaysProfitEtb, 'en')}\n• All-time sales: ${formatETB(shopContext.totalSalesEtb, 'en')}\n• Total expenses: ${formatETB(shopContext.totalExpensesEtb, 'en')}`;
+      if (isAm) {
+        if (shopContext.todaysSalesCount === 0) {
+          return `ዛሬ በ${shopContext.activeBranch} ገና ሽያጭ አልተመዘገበም። እስካሁን የተመዘገበው ጠቅላላ ሽያጭ ${formatBirrShort(shopContext.totalSalesEtb, true)} ሲሆን ወጪው ${formatBirrShort(shopContext.totalExpensesEtb, true)} ነው።`;
+        }
+        return `ዛሬ በ${shopContext.activeBranch} ${shopContext.todaysSalesCount} ሽያጭ ተካሂዷል። ጠቅላላ ገቢው ${formatBirrShort(shopContext.todaysSalesTotalEtb, true)} ሲሆን ${formatBirrShort(shopContext.todaysProfitEtb, true)} ትርፍ ተገኝቷል።`;
+      }
+      if (shopContext.todaysSalesCount === 0) {
+        return `No sales have been recorded today in ${shopContext.activeBranch}. All-time sales stand at ${formatBirrShort(shopContext.totalSalesEtb, false)} with ${formatBirrShort(shopContext.totalExpensesEtb, false)} in expenses.`;
+      }
+      return `Today in ${shopContext.activeBranch}, there ${shopContext.todaysSalesCount === 1 ? 'was 1 sale' : `were ${shopContext.todaysSalesCount} sales`} totaling ${formatBirrShort(shopContext.todaysSalesTotalEtb, false)}, with ${formatBirrShort(shopContext.todaysProfitEtb, false)} in profit.`;
     }
 
     if (
@@ -627,17 +1057,23 @@ export const AiAssistantDrawer: React.FC = () => {
       q.includes('owe') ||
       q.includes('customer')
     ) {
-      const debtorLines =
-        shopContext.topDebtors.length > 0
-          ? shopContext.topDebtors
-              .map((d) => `• ${d.name} — ${formatETB(d.debtEtb, language)}`)
-              .join('\n')
-          : isAm
-          ? '• ያልተከፈለ ዕዳ የለም'
-          : '• No unpaid balances';
-      return isAm
-        ? `ጠቅላላ ያልተከፈለ የደንበኞች ዕዳ፦ ${formatETB(shopContext.totalCustomerDebtEtb, 'am')}\n\nቀሪ ዕዳ ያለባቸው ደንበኞች፦\n${debtorLines}`
-        : `Total outstanding customer debt: ${formatETB(shopContext.totalCustomerDebtEtb, 'en')}\n\nTop balances:\n${debtorLines}`;
+      if (shopContext.totalCustomerDebtEtb <= 0 || shopContext.topDebtors.length === 0) {
+        return isAm
+          ? 'አሁን ያልተከፈለ የደንበኞች ዕዳ የለም።'
+          : 'There are currently no unpaid customer balances.';
+      }
+      if (isAm) {
+        const top = shopContext.topDebtors
+          .slice(0, 4)
+          .map((d) => `${d.name} ${formatBirrShort(d.debtEtb, true)}`)
+          .join('፣ ');
+        return `ጠቅላላ ያልተከፈለ የደንበኞች ዕዳ ${formatBirrShort(shopContext.totalCustomerDebtEtb, true)} ነው። ከፍተኛ ቀሪ ያለባቸው ${top} ናቸው።`;
+      }
+      const top = shopContext.topDebtors
+        .slice(0, 4)
+        .map((d) => `${d.name} (${formatBirrShort(d.debtEtb, false)})`)
+        .join(', ');
+      return `Total unpaid customer credit is ${formatBirrShort(shopContext.totalCustomerDebtEtb, false)}. Top balances are ${top}.`;
     }
 
     return buildPublicMobileShopReply(rawText);
@@ -646,29 +1082,23 @@ export const AiAssistantDrawer: React.FC = () => {
   const quickChips: QuickChip[] = isAuthenticated
     ? isAm
       ? [
-          { label: 'ስለ ሱቁ', query: 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' },
-          {
-            label: 'ያለቀ እና ቀሪ እቃ',
-            query: 'በየስልኩ ስም፣ ቻርጀር፣ ፓወርባንክ፣ ስክሪን፣ ፍላሽ፣ ባትሪ እና ያለቀ እቃ በስም ስንት እንደቀረ ንገረኝ',
-          },
-          { label: 'የዛሬ ሽያጭ', query: 'የዛሬውን ሽያጭ እና ትርፍ አጠቃልል' },
-          { label: 'የደንበኛ ብድር', query: 'ያልተከፈለ የደንበኞች ዕዳ ስንት ነው?' },
+          { label: 'የዛሬ ሽያጭ', query: 'የዛሬ ሽያጭና ትርፍ' },
+          { label: 'ያለቀና ቀሪ ዕቃ', query: 'ያለቁና አነስተኛ ክምችት ያላቸው ዕቃዎች' },
+          { label: 'የደንበኛ ዕዳ', query: 'ያልተከፈለ የደንበኞች ዕዳ' },
+          { label: 'ስለ ሱቁ', query: 'ስለ ሱቁ አጭር መረጃ ስጠኝ' },
         ]
       : [
-          { label: 'About Shop', query: 'Tell me about this mobile shop' },
-          {
-            label: 'Stock & Low Items',
-            query: 'List out-of-stock & remaining stock by phone name, charger, powerbank, screen, flash & battery',
-          },
-          { label: "Today's Sales", query: "Summarize today's sales & profit" },
+          { label: "Today's Sales", query: "Today's sales and profit" },
+          { label: 'Stock & Low Items', query: 'Out-of-stock and low-stock items' },
           { label: 'Customer Credit', query: 'Total customer credit owed' },
+          { label: 'About Shop', query: 'Tell me about this mobile shop' },
         ]
     : isAm
     ? [
-        { label: 'ስለ ሞባይል ሱቁ', query: 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' },
-        { label: 'ምርቶች እና ዕቃዎች', query: 'ምን አይነት ስልክ እና ተጨማሪ ዕቃዎች አሉ?' },
-        { label: 'IMEI እና ዋስትና', query: 'ስለ IMEI እና ዋስትና ንገረኝ' },
-        { label: 'አገባብ / ሰራተኛ', query: 'እንዴት መግባት እችላለሁ?' },
+        { label: 'ስለ ሱቁ', query: 'ስለ ሱቁ አጭር መረጃ ስጠኝ' },
+        { label: 'ምርቶች', query: 'ምን ዓይነት ስልክና ተጨማሪ ዕቃዎች አሉ?' },
+        { label: 'ዋስትና', query: 'ስለ IMEI እና ዋስትና ንገረኝ' },
+        { label: 'አገባብ', query: 'እንዴት መግባት እችላለሁ?' },
       ]
     : [
         { label: 'About Shop', query: 'Tell me about this mobile shop' },
@@ -676,6 +1106,34 @@ export const AiAssistantDrawer: React.FC = () => {
         { label: 'IMEI & Warranty', query: 'How does IMEI tracking and warranty work?' },
         { label: 'Sign In / Staff', query: 'How do owners and staff sign in?' },
       ];
+
+  const isInstantShortcut = (text: string): boolean => {
+    const normalized = text.trim().toLowerCase().replace(/[!?.]+$/g, '');
+    return new Set([
+      'ሰላም',
+      'ሀይ',
+      'ሄሎ',
+      'hi',
+      'hello',
+      'hey',
+      'selam',
+      'ስለ ሱቁ',
+      'ስለ ሱቁ አጭር መረጃ ስጠኝ',
+      'ስለ ሞባይል ሱቁ መረጃ ስጠኝ',
+      'tell me about this mobile shop',
+      'የዛሬ ሽያጭ',
+      'የዛሬ ሽያጭና ትርፍ',
+      "today's sales",
+      "today's sales and profit",
+      'ያለቀ ዕቃ',
+      'ያለቀና ቀሪ ዕቃ',
+      'ያለቁና አነስተኛ ክምችት ያላቸው ዕቃዎች',
+      'out-of-stock and low-stock items',
+      'የደንበኛ ዕዳ',
+      'ያልተከፈለ የደንበኞች ዕዳ',
+      'total customer credit owed',
+    ]).has(normalized);
+  };
 
   const scrollToBottom = () => {
     window.setTimeout(() => {
@@ -696,9 +1154,13 @@ export const AiAssistantDrawer: React.FC = () => {
     const trimmed = rawText.trim();
     if (!trimmed || isLoading) return;
 
+    stopChatStream();
     stopListening();
     stopSpeaking();
     setVoiceError(null);
+    if (soundEnabledRef.current) {
+      ensureAudioContext();
+    }
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -706,7 +1168,7 @@ export const AiAssistantDrawer: React.FC = () => {
       text: trimmed,
     };
 
-    const nextHistory = [...messages, userMsg].slice(-10).map((m) => ({
+    const nextHistory = [...messages, userMsg].slice(-5).map((m) => ({
       role: m.role,
       text: m.text,
     }));
@@ -717,53 +1179,159 @@ export const AiAssistantDrawer: React.FC = () => {
 
     // Before login, answer immediately with public mobile shop info without sending private data
     if (!isAuthenticated) {
-      const reply = buildPublicMobileShopReply(trimmed);
-      window.setTimeout(() => {
-        deliverAssistantReply(reply);
-      }, 150);
+      deliverAssistantReply(buildPublicMobileShopReply(trimmed));
       return;
     }
 
-    // For simple "about shop" queries, reply immediately from live shop settings
-    const lower = trimmed.toLowerCase();
-    if (
-      lower === 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' ||
-      lower === 'tell me about this mobile shop' ||
-      lower === 'ስለ ሱቁ'
-    ) {
-      const reply = buildLocalLiveReply(trimmed);
-      window.setTimeout(() => {
-        deliverAssistantReply(reply);
-      }, 150);
+    // Instant 0ms live-data answers for greetings and the 4 standard summary shortcuts
+    if (isInstantShortcut(trimmed)) {
+      deliverAssistantReply(buildLocalLiveReply(trimmed));
       return;
     }
 
+    // When offline, answer from cached local shop records with a brief note
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const offlineNote = isAm ? '\n(ከመስመር ውጭ መረጃ)' : '\n(Offline data)';
+      deliverAssistantReply(`${buildLocalLiveReply(trimmed)}${offlineNote}`);
+      return;
+    }
+
+    const replyId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
     setIsLoading(true);
+
+    const requestBody = JSON.stringify({
+      message: trimmed,
+      history: nextHistory.slice(0, -1),
+      language,
+      shopContext: chatShopContext,
+    });
+
+    const formatChatError = (code?: string) => {
+      if (code === 'AI_QUOTA_EXCEEDED') {
+        return isAm
+          ? 'የረዳቱ ጊዜያዊ የጥያቄ ገደብ ተሞልቷል። እባክዎ ትንሽ ቆይተው ይሞክሩ።'
+          : 'The assistant is temporarily rate-limited. Please try again in a moment.';
+      }
+      return t.ai.errorFallback;
+    };
+
+    const upsertReply = (text: string) => {
+      setMessages((prev) => {
+        const exists = prev.some((m) => m.id === replyId);
+        if (exists) {
+          return prev.map((m) => (m.id === replyId ? { ...m, text } : m));
+        }
+        return [...prev, { id: replyId, role: 'assistant', text }];
+      });
+      listEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    };
+
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: trimmed,
-          history: nextHistory.slice(0, -1),
-          language,
-          shopContext,
-        }),
+        body: requestBody,
+        signal: controller.signal,
       });
 
-      const data = (await response.json().catch(() => ({}))) as {
-        reply?: string;
-        error?: string;
-      };
+      if (controller.signal.aborted) return;
 
-      const replyText =
-        response.ok && data.reply ? data.reply : buildLocalLiveReply(trimmed);
+      if (!response.ok || !response.body) {
+        if (response.status === 429) {
+          upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
+          return;
+        }
+        if (response.status === 404 || response.status === 501 || !response.body) {
+          const fallbackRes = await fetch('/api/ai/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
+          const data = (await fallbackRes.json().catch(() => ({}))) as { reply?: string };
+          if (fallbackRes.ok && data.reply) {
+            deliverAssistantReply(data.reply);
+          } else {
+            upsertReply(formatChatError());
+          }
+          return;
+        }
+        upsertReply(formatChatError());
+        return;
+      }
 
-      deliverAssistantReply(replyText);
-    } catch {
-      const fallbackReply = buildLocalLiveReply(trimmed);
-      deliverAssistantReply(fallbackReply);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let streamError: string | null = null;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (controller.signal.aborted) {
+            await reader.cancel().catch(() => {});
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const line = frame.trim();
+            if (!line.startsWith('data:')) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+            try {
+              const payload = JSON.parse(rawJson) as {
+                delta?: string;
+                done?: boolean;
+                error?: string;
+              };
+              if (payload.error) {
+                streamError = payload.error;
+              } else if (payload.delta) {
+                if (!accumulated) {
+                  setStreamingMsgId(replyId);
+                }
+                accumulated += payload.delta;
+                upsertReply(accumulated);
+              }
+            } catch {
+              // Ignore malformed partial SSE frame
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      if (controller.signal.aborted) return;
+
+      const finalText = accumulated.trim();
+      setStreamingMsgId(null);
+
+      if (finalText) {
+        upsertReply(finalText);
+        if (soundEnabledRef.current && openRef.current) {
+          void speakText(replyId, finalText);
+        }
+      } else {
+        upsertReply(formatChatError(streamError ?? undefined));
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      setStreamingMsgId(null);
+      upsertReply(formatChatError());
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
+      setStreamingMsgId((prev) => (prev === replyId ? null : prev));
       setIsLoading(false);
     }
   };
@@ -784,6 +1352,9 @@ export const AiAssistantDrawer: React.FC = () => {
       return;
     }
     stopSpeaking();
+    if (soundEnabledRef.current) {
+      ensureAudioContext();
+    }
     try {
       const recognition = new Ctor();
       recognition.lang = isAm ? 'am-ET' : 'en-US';
@@ -944,7 +1515,7 @@ export const AiAssistantDrawer: React.FC = () => {
                     {loadingAudioMsgId === `welcome-${language}` ? (
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>{isAm ? 'በመጫን ላይ...' : 'Loading...'}</span>
+                        <span>{isAm ? 'ድምጽ በመጀመር ላይ...' : 'Starting...'}</span>
                       </>
                     ) : speakingMsgId === `welcome-${language}` ? (
                       <>
@@ -963,6 +1534,7 @@ export const AiAssistantDrawer: React.FC = () => {
             </div>
 
             {messages.map((msg) => {
+              const isMsgStreaming = streamingMsgId === msg.id;
               const isMsgLoading = loadingAudioMsgId === msg.id;
               const isMsgSpeaking = speakingMsgId === msg.id;
               return (
@@ -977,8 +1549,13 @@ export const AiAssistantDrawer: React.FC = () => {
                         : 'border border-slate-200 bg-white text-slate-800'
                     }`}
                   >
-                    <p className="whitespace-pre-line">{msg.text}</p>
-                    {msg.role === 'assistant' && (
+                    <p className="whitespace-pre-line">
+                      {msg.text}
+                      {isMsgStreaming && (
+                        <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-blue-500 align-middle" />
+                      )}
+                    </p>
+                    {msg.role === 'assistant' && !isMsgStreaming && (
                       <div className="mt-2 flex items-center">
                         <button
                           type="button"
@@ -988,7 +1565,7 @@ export const AiAssistantDrawer: React.FC = () => {
                           {isMsgLoading ? (
                             <>
                               <Loader2 className="h-3 w-3 animate-spin" />
-                              <span>{isAm ? 'በመጫን ላይ...' : 'Loading...'}</span>
+                              <span>{isAm ? 'ድምጽ በመጀመር ላይ...' : 'Starting...'}</span>
                             </>
                           ) : isMsgSpeaking ? (
                             <>
@@ -1009,7 +1586,7 @@ export const AiAssistantDrawer: React.FC = () => {
               );
             })}
 
-            {isLoading && (
+            {isLoading && !streamingMsgId && (
               <div className="flex justify-start">
                 <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-500">
                   {t.ai.thinking}

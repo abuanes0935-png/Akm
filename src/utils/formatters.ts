@@ -76,3 +76,23 @@ export function isSameDay(isoDate: string, referenceDate: Date = new Date()): bo
 export function isValidImei(value: string): boolean {
   return /^\d{15}$/.test(value.trim());
 }
+
+const WALK_IN_ALIASES = new Set([
+  'walk-in customer',
+  'walk in customer',
+  'walk-in',
+  'walk in',
+  'customer walk-in',
+  'customer walk in',
+  'customer walk',
+  'ቀጥታ ገዢ ደንበኛ',
+  'ቀጥታ ገዢ',
+]);
+
+export function formatCustomerName(name: string, lang: Language = 'en'): string {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed || WALK_IN_ALIASES.has(trimmed.toLowerCase())) {
+    return lang === 'am' ? 'ቀጥታ ገዢ ደንበኛ' : 'Walk-in Customer';
+  }
+  return trimmed;
+}

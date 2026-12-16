@@ -4,6 +4,7 @@ import { useShopStore } from '../context/ShopStoreContext';
 import { getPaymentMethodLabel, translations } from '../i18n/translations';
 import {
   formatCompactETB,
+  formatCustomerName,
   formatDateShort,
   formatETB,
   formatWeekdayShort,
@@ -341,7 +342,9 @@ export const DashboardPage: React.FC = () => {
                 <div key={sale.id} className="space-y-1.5 px-4 py-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-900">{sale.customerName}</p>
+                      <p className="truncate text-sm font-medium text-slate-900">
+                        {formatCustomerName(sale.customerName, language)}
+                      </p>
                       <p className="font-mono text-[11px] text-slate-500">
                         {sale.invoiceNumber} · {formatDateShort(sale.date, language)}
                       </p>
@@ -380,7 +383,9 @@ export const DashboardPage: React.FC = () => {
                       <td className="px-5 py-3 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
                         {sale.invoiceNumber}
                       </td>
-                      <td className="px-5 py-3 text-slate-700">{sale.customerName}</td>
+                      <td className="px-5 py-3 text-slate-700">
+                        {formatCustomerName(sale.customerName, language)}
+                      </td>
                       <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
                         {formatDateShort(sale.date, language)}
                       </td>

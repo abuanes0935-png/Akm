@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getImeiStatusLabel, getPaymentMethodLabel, translations } from '../i18n/translations';
-import { formatDateShort, formatETB } from '../utils/formatters';
+import { formatCustomerName, formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 
 type ReportTab = 'sales' | 'imei' | 'credit';
@@ -50,7 +50,7 @@ export const ReportsPage: React.FC = () => {
         ...visibleSales.map((s) =>
           [
             s.invoiceNumber,
-            s.customerName,
+            formatCustomerName(s.customerName, language),
             s.date,
             s.paymentMethod,
             s.total,
@@ -154,7 +154,9 @@ export const ReportsPage: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-mono text-xs font-semibold text-slate-900">{s.invoiceNumber}</p>
-                      <p className="truncate text-sm font-medium text-slate-800">{s.customerName}</p>
+                      <p className="truncate text-sm font-medium text-slate-800">
+                        {formatCustomerName(s.customerName, language)}
+                      </p>
                     </div>
                     <p className="shrink-0 font-mono text-sm font-semibold text-slate-900 tabular-nums">
                       {formatETB(s.total, language)}
@@ -231,7 +233,9 @@ export const ReportsPage: React.FC = () => {
                     {visibleSales.map((s) => (
                       <tr key={s.id}>
                         <td className="px-5 py-3 font-mono text-xs font-medium">{s.invoiceNumber}</td>
-                        <td className="px-4 py-3 text-slate-700">{s.customerName}</td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {formatCustomerName(s.customerName, language)}
+                        </td>
                         <td className="px-4 py-3 text-xs text-slate-500">{formatDateShort(s.date, language)}</td>
                         <td className="px-4 py-3 text-xs text-slate-600">
                           {getPaymentMethodLabel(s.paymentMethod, language)}

@@ -989,7 +989,11 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       branchId: input.branchId,
       invoiceNumber,
       customerId: input.customerId,
-      customerName: customer ? customer.name : 'Walk-in Customer',
+      customerName: customer
+        ? customer.name
+        : language === 'am'
+        ? 'ቀጥታ ገዢ ደንበኛ'
+        : 'Walk-in Customer',
       date: new Date().toISOString(),
       items: input.items,
       subtotal,
