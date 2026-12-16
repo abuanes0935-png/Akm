@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
-import { translations } from '../i18n/translations';
+import { getDeviceConditionLabel, translations } from '../i18n/translations';
 import type { DeviceCondition, ImeiStatus, ImeiUnit } from '../types/shop';
 import { formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -11,6 +11,7 @@ import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 export const ImeiManagementPage: React.FC = () => {
   const {
     language,
+    persistenceMode,
     products,
     imeiUnits,
     branches,
@@ -23,6 +24,7 @@ export const ImeiManagementPage: React.FC = () => {
 
   const t = translations[language];
   const it = t.imei;
+  const isAm = language === 'am';
 
   const smartphoneProducts = useMemo(
     () => products.filter((p) => p.trackingType === 'imei'),
@@ -213,14 +215,14 @@ export const ImeiManagementPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${filteredUnits.length} ${t.common.totalCount} · Dual-SIM Ready · ${t.demoRecordBadge}`}
+        meta={`${filteredUnits.length} ${t.common.totalCount} · ${isAm ? 'ባለሁለት ሲም ዝግጁ' : 'Dual-SIM Ready'}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
         title={it.title}
         subtitle={it.subtitle}
         action={
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {it.registerImei}
@@ -241,13 +243,13 @@ export const ImeiManagementPage: React.FC = () => {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+        <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
           {(['all', 'in_stock', 'sold', 'reserved', 'warranty_return'] as const).map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`min-h-[32px] rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] shrink-0 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap sm:min-h-[32px] ${
                 statusFilter === st
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -259,16 +261,82 @@ export const ImeiManagementPage: React.FC = () => {
         </div>
       </div>
 
-      {/* IMEI Ledger Table */}
+      {/* IMEI Ledger */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        {filteredUnits.length === 0 ? (
+          <p className="px-4 py-10 text-center text-xs text-slate-500">
+            {isAm ? 'ምንም የ IMEI መዝገብ አልተገኘም።' : 'No IMEI units match the current filter.'}
+          </p>
+        ) : (
+          <>
+            <div className="divide-y divide-slate-100 md:hidden">
+              {filteredUnits.map((unit) => {
+                const prod = products.find((p) => p.id === unit.productId);
+                const st = statusLabel(unit.status);
+                return (
+                  <div key={unit.id} className="space-y-2.5 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {prod?.name ?? (isAm ? 'ያልታወቀ ስልክ' : 'Unknown Device')}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {prod?.sku ?? '-'} · {getDeviceConditionLabel(unit.condition, language)}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {formatETB(unit.costPrice, language)}
+                      </p>
+                    </div>
+                    <div className="space-y-0.5 rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs">
+                      <p className="font-medium text-slate-900">IMEI 1: {unit.imei1}</p>
+                      <p className="text-slate-600">
+                        IMEI 2: {unit.imei2 ?? (isAm ? 'ነጠላ ሲም' : 'Single-SIM')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={`${isAm ? 'ሁኔታ ቀይር' : 'Change status for'} ${unit.imei1}`}
+                        value={unit.status}
+                        onChange={(e) => void updateImeiStatus(unit.id, e.target.value as ImeiStatus)}
+                        className={`min-h-[40px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium ${st.cls} focus:border-blue-600 focus:outline-none`}
+                      >
+                        <option value="in_stock">{it.statusInStock}</option>
+                        <option value="reserved">{it.statusReserved}</option>
+                        <option value="sold">{it.statusSold}</option>
+                        <option value="warranty_return">{it.statusWarranty}</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(unit)}
+                        aria-label={`${t.common.edit} ${unit.imei1}`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingUnit(unit)}
+                        aria-label={`${t.common.delete} ${unit.imei1}`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-400">{formatDateShort(unit.addedAt, language)}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
                 <th className="px-5 py-3">{it.selectSmartphone}</th>
-                <th className="px-4 py-3">IMEI 1 (Primary)</th>
-                <th className="px-4 py-3">IMEI 2 (SIM 2)</th>
-                <th className="px-4 py-3">Condition</th>
+                <th className="px-4 py-3">{isAm ? 'IMEI 1 (ዋና)' : 'IMEI 1 (Primary)'}</th>
+                <th className="px-4 py-3">{isAm ? 'IMEI 2 (ሲም 2)' : 'IMEI 2 (SIM 2)'}</th>
+                <th className="px-4 py-3">{isAm ? 'ሁኔታ' : 'Condition'}</th>
                 <th className="px-4 py-3 text-right">{it.costPriceLabel}</th>
                 <th className="px-4 py-3">{t.common.status}</th>
                 <th className="px-4 py-3">{t.common.date}</th>
@@ -282,24 +350,24 @@ export const ImeiManagementPage: React.FC = () => {
                 return (
                   <tr key={unit.id} className="hover:bg-slate-50/70">
                     <td className="px-5 py-3.5">
-                      <p className="font-medium text-slate-900">{prod?.name ?? 'Unknown Device'}</p>
+                      <p className="font-medium text-slate-900">{prod?.name ?? (isAm ? 'ያልታወቀ ስልክ' : 'Unknown Device')}</p>
                       <p className="font-mono text-xs text-slate-500">{prod?.sku ?? '-'}</p>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs font-medium text-slate-900">
                       {unit.imei1}
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                      {unit.imei2 ?? 'Single-SIM'}
+                      {unit.imei2 ?? (isAm ? 'ነጠላ ሲም' : 'Single-SIM')}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-700 capitalize">
-                      {unit.condition.replace('_', ' ')}
+                    <td className="px-4 py-3.5 text-xs text-slate-700">
+                      {getDeviceConditionLabel(unit.condition, language)}
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap">
                       {formatETB(unit.costPrice, language)}
                     </td>
                     <td className="px-4 py-3.5">
                       <select
-                        aria-label={`Change status for ${unit.imei1}`}
+                        aria-label={`${isAm ? 'ሁኔታ ቀይር' : 'Change status for'} ${unit.imei1}`}
                         value={unit.status}
                         onChange={(e) => void updateImeiStatus(unit.id, e.target.value as ImeiStatus)}
                         className={`rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium ${st.cls} focus:border-blue-600 focus:outline-none`}
@@ -311,7 +379,7 @@ export const ImeiManagementPage: React.FC = () => {
                       </select>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                      {formatDateShort(unit.addedAt)}
+                      {formatDateShort(unit.addedAt, language)}
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
@@ -339,8 +407,10 @@ export const ImeiManagementPage: React.FC = () => {
                 );
               })}
             </tbody>
-          </table>
-        </div>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Register / Edit IMEI Modal */}
@@ -350,8 +420,12 @@ export const ImeiManagementPage: React.FC = () => {
           setModalOpen(false);
           setEditingUnit(null);
         }}
-        title={editingUnit ? `${t.common.edit} IMEI` : it.registerImei}
-        subtitle="System enforces 15-digit format and blocks duplicate IMEI 1 or IMEI 2 values."
+        title={editingUnit ? (isAm ? 'IMEI አስተካክል' : `${t.common.edit} IMEI`) : it.registerImei}
+        subtitle={
+          isAm
+            ? 'ሲስተሙ ባለ 15 አሃዝ IMEI ቅርጸት ያረጋግጣል እንዲሁም የተደገመ IMEI 1 ወይም IMEI 2 ይከለክላል።'
+            : 'System enforces 15-digit format and blocks duplicate IMEI 1 or IMEI 2 values.'
+        }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {resolvedError && (
@@ -406,7 +480,7 @@ export const ImeiManagementPage: React.FC = () => {
                 disabled={Boolean(editingUnit) || (selectedProduct ? !selectedProduct.dualSim : false)}
                 value={form.imei2}
                 onChange={(e) => setForm({ ...form, imei2: e.target.value.replace(/\D/g, '') })}
-                placeholder={selectedProduct?.dualSim ? '356938104829998' : 'Single-SIM model'}
+                placeholder={selectedProduct?.dualSim ? '356938104829998' : (isAm ? 'ነጠላ ሲም ሞዴል' : 'Single-SIM model')}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -420,9 +494,9 @@ export const ImeiManagementPage: React.FC = () => {
                 onChange={(e) => setForm({ ...form, condition: e.target.value as DeviceCondition })}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
               >
-                <option value="brand_new">Brand New (Sealed)</option>
-                <option value="open_box">Open Box</option>
-                <option value="used">Pre-Owned / Used</option>
+                <option value="brand_new">{getDeviceConditionLabel('brand_new', language)}</option>
+                <option value="open_box">{getDeviceConditionLabel('open_box', language)}</option>
+                <option value="used">{getDeviceConditionLabel('used', language)}</option>
               </select>
             </div>
 
@@ -465,7 +539,7 @@ export const ImeiManagementPage: React.FC = () => {
               type="text"
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              placeholder="Batch, supplier, or box seal inspection note"
+              placeholder={isAm ? 'ባች፣ አቅራቢ ወይም የሳጥን ማህተም ማስታወሻ' : 'Batch, supplier, or box seal inspection note'}
               className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
             />
           </div>

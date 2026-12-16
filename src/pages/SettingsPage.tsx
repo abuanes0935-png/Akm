@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Plus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -16,34 +16,88 @@ export const SettingsPage: React.FC = () => {
     persistenceMode,
   } = useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
+  const defaultCity = isAm ? 'አዲስ አበባ' : 'Addis Ababa';
+
+  // Local draft avoids firing a Firestore write on every keystroke.
+  const [draft, setDraft] = useState(settings);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+
   const [branchModalOpen, setBranchModalOpen] = useState(false);
+  const [branchSaving, setBranchSaving] = useState(false);
+  const [branchError, setBranchError] = useState<string | null>(null);
   const [branchForm, setBranchForm] = useState({
     name: '',
     code: '',
-    city: 'Addis Ababa',
+    city: defaultCity,
     address: '',
   });
 
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  const hasChanges =
+    draft.shopName !== settings.shopName ||
+    draft.tinNumber !== settings.tinNumber ||
+    draft.phone !== settings.phone ||
+    draft.defaultTaxRate !== settings.defaultTaxRate ||
+    draft.enforceUniqueImei !== settings.enforceUniqueImei ||
+    draft.allowNegativeAccessoryStock !== settings.allowNegativeAccessoryStock;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateSettings(settings);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 3000);
+    setSaveError(null);
+    setSavedToast(false);
+    setSaving(true);
+    try {
+      await updateSettings({
+        shopName: draft.shopName.trim() || 'ab mobil.com',
+        tinNumber: draft.tinNumber.trim(),
+        phone: draft.phone.trim(),
+        defaultTaxRate: Math.min(50, Math.max(0, Number(draft.defaultTaxRate) || 0)),
+        enforceUniqueImei: Boolean(draft.enforceUniqueImei),
+        allowNegativeAccessoryStock: Boolean(draft.allowNegativeAccessoryStock),
+      });
+      setSavedToast(true);
+      window.setTimeout(() => setSavedToast(false), 3000);
+    } catch {
+      setSaveError(
+        isAm
+          ? 'ቅንብሮችን ማስቀመጥ አልተቻለም። የሱቁ ባለቤት መሆንዎን ያረጋግጡና ይሞክሩ።'
+          : 'Could not save settings. Only the shop owner can modify workspace settings.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!branchForm.name.trim() || !branchForm.code.trim()) return;
-    await addBranch({
-      name: branchForm.name.trim(),
-      code: branchForm.code.trim().toUpperCase(),
-      city: branchForm.city.trim() || 'Addis Ababa',
-      address: branchForm.address.trim() || '-',
-      isPrimary: branches.length === 0,
-    });
-    setBranchForm({ name: '', code: '', city: 'Addis Ababa', address: '' });
-    setBranchModalOpen(false);
+    setBranchError(null);
+    setBranchSaving(true);
+    try {
+      await addBranch({
+        name: branchForm.name.trim(),
+        code: branchForm.code.trim().toUpperCase(),
+        city: branchForm.city.trim() || defaultCity,
+        address: branchForm.address.trim() || '-',
+        isPrimary: branches.length === 0,
+      });
+      setBranchForm({ name: '', code: '', city: defaultCity, address: '' });
+      setBranchModalOpen(false);
+    } catch {
+      setBranchError(
+        isAm
+          ? 'ቅርንጫፍ መጨመር አልተቻለም። የሱቁ ባለቤት መለያ ብቻ አዲስ ቅርንጫፍ መፍጠር ይችላል።'
+          : 'Could not add branch. Only the shop owner can create branches.'
+      );
+    } finally {
+      setBranchSaving(false);
+    }
   };
 
   return (
@@ -51,53 +105,81 @@ export const SettingsPage: React.FC = () => {
       <PageHeader
         meta={persistenceMode === 'demo' ? t.demoRecordBadge : settings.shopName}
         title={t.pages.settings}
-        subtitle="Configure shop profile, inventory rules, and branch locations."
+        subtitle={
+          isAm
+            ? 'የሱቁን መረጃ፣ የክምችት ደንቦችን እና የቅርንጫፍ አድራሻዎችን ያስተካክሉ።'
+            : 'Configure shop profile, inventory rules, and branch locations.'
+        }
       />
 
       {savedToast && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
           <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-          <span>Settings saved.</span>
+          <span>{isAm ? 'ቅንብሮች ተቀምጠዋል።' : 'Settings saved.'}</span>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+          <span>{saveError}</span>
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
           onSubmit={(e) => void handleSave(e)}
-          className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 lg:col-span-7"
+          className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 lg:col-span-7"
         >
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Business & Inventory Rules
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              {isAm ? 'የንግድ እና ክምችት ደንቦች' : 'Business & Inventory Rules'}
+            </h2>
+            {hasChanges && (
+              <span className="text-[11px] font-medium text-amber-700">
+                {isAm ? 'ያልተቀመጡ ለውጦች' : 'Unsaved changes'}
+              </span>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Shop Name</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'የሱቅ ስም' : 'Shop Name'}
+              </label>
               <input
+                required
                 type="text"
-                value={settings.shopName}
-                onChange={(e) => void updateSettings({ shopName: e.target.value })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                maxLength={120}
+                value={draft.shopName}
+                onChange={(e) => setDraft({ ...draft, shopName: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-base focus:border-blue-600 focus:outline-none sm:text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">TIN Number</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'የግብር መለያ ቁጥር (TIN)' : 'TIN Number'}
+              </label>
               <input
                 type="text"
-                value={settings.tinNumber}
-                onChange={(e) => void updateSettings({ tinNumber: e.target.value })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+                maxLength={40}
+                value={draft.tinNumber}
+                onChange={(e) => setDraft({ ...draft, tinNumber: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-base focus:border-blue-600 focus:outline-none sm:text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Contact Phone</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'የመገኛ ስልክ' : 'Contact Phone'}
+              </label>
               <input
-                type="text"
-                value={settings.phone}
-                onChange={(e) => void updateSettings({ phone: e.target.value })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+                type="tel"
+                maxLength={40}
+                value={draft.phone}
+                onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-base focus:border-blue-600 focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -108,88 +190,112 @@ export const SettingsPage: React.FC = () => {
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as 'en' | 'am')}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus:border-blue-600 focus:outline-none sm:text-sm"
               >
                 <option value="en">English (EN)</option>
-                <option value="am">አማርኛ (Amharic)</option>
+                <option value="am">{isAm ? 'አማርኛ' : 'አማርኛ (Amharic)'}</option>
               </select>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                VAT / Tax Rate (%)
+                {isAm ? 'ተጨማሪ እሴት ታክስ (VAT %)' : 'VAT / Tax Rate (%)'}
               </label>
               <input
                 type="number"
                 min={0}
                 max={50}
-                value={settings.defaultTaxRate}
+                value={draft.defaultTaxRate}
                 onChange={(e) =>
-                  void updateSettings({ defaultTaxRate: Number(e.target.value) || 0 })
+                  setDraft({ ...draft, defaultTaxRate: Number(e.target.value) || 0 })
                 }
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-base focus:border-blue-600 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
 
           <div className="space-y-3 border-t border-slate-100 pt-4">
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-800">
+            <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-xs font-medium text-slate-800">
               <input
                 type="checkbox"
-                checked={settings.enforceUniqueImei}
-                onChange={(e) => void updateSettings({ enforceUniqueImei: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                checked={draft.enforceUniqueImei}
+                onChange={(e) => setDraft({ ...draft, enforceUniqueImei: e.target.checked })}
+                className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
               />
-              Prevent duplicate IMEI 1 / IMEI 2 registration across all branches
+              {isAm
+                ? 'በሁሉም ቅርንጫፎች የተደገመ IMEI 1 / IMEI 2 እንዳይመዘገብ ከልክል'
+                : 'Prevent duplicate IMEI 1 / IMEI 2 registration across all branches'}
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-800">
+            <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-xs font-medium text-slate-800">
               <input
                 type="checkbox"
-                checked={settings.allowNegativeAccessoryStock}
+                checked={draft.allowNegativeAccessoryStock}
                 onChange={(e) =>
-                  void updateSettings({ allowNegativeAccessoryStock: e.target.checked })
+                  setDraft({ ...draft, allowNegativeAccessoryStock: e.target.checked })
                 }
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
               />
-              Allow accessory checkout when quantity reaches zero
+              {isAm
+                ? 'የተጨማሪ ዕቃዎች ብዛት ዜሮ ሲደርስ ሽያጭ ፍቀድ'
+                : 'Allow accessory checkout when quantity reaches zero'}
             </label>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            {hasChanges && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(settings);
+                  setSaveError(null);
+                }}
+                className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {t.common.cancel}
+              </button>
+            )}
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-5 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={saving}
+              className="min-h-[44px] rounded-lg bg-blue-600 px-5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {saving ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>
 
         {/* Multi-branch management */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5 lg:self-start">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900">
-                Shop Branches
+                {isAm ? 'የሱቅ ቅርንጫፎች' : 'Shop Branches'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Stock, IMEIs, sales, and staff are organized by branch.
+                {isAm
+                  ? 'ክምችት፣ IMEI፣ ሽያጭ እና ሰራተኞች በቅርንጫፍ ተደራጅተዋል።'
+                  : 'Stock, IMEIs, sales, and staff are organized by branch.'}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setBranchModalOpen(true)}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#0F172A] px-3 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap"
+              onClick={() => {
+                setBranchError(null);
+                setBranchForm({ name: '', code: '', city: defaultCity, address: '' });
+                setBranchModalOpen(true);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[#0F172A] px-3 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Branch
+              {isAm ? 'ቅርንጫፍ ጨምር' : 'Add Branch'}
             </button>
           </div>
 
           <div className="mt-4 divide-y divide-slate-100">
             {branches.map((b) => (
               <div key={b.id} className="py-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-medium text-slate-900">{b.name}</p>
                   <span className="font-mono text-xs text-slate-500">{b.code}</span>
                 </div>
@@ -200,72 +306,93 @@ export const SettingsPage: React.FC = () => {
             ))}
             {branches.length === 0 && (
               <p className="py-6 text-center text-xs text-slate-500">
-                No branches configured yet. Add your first branch above.
+                {isAm
+                  ? 'እስካሁን ምንም ቅርንጫፍ አልተጨመረም። ከላይ የመጀመሪያውን ቅርንጫፍ ይጨምሩ።'
+                  : 'No branches configured yet. Add your first branch above.'}
               </p>
             )}
           </div>
         </div>
       </div>
 
-      <Modal open={branchModalOpen} onClose={() => setBranchModalOpen(false)} title="Add Shop Branch">
+      <Modal
+        open={branchModalOpen}
+        onClose={() => setBranchModalOpen(false)}
+        title={isAm ? 'የሱቅ ቅርንጫፍ ጨምር' : 'Add Shop Branch'}
+      >
         <form onSubmit={(e) => void handleAddBranch(e)} className="space-y-4">
+          {branchError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {branchError}
+            </div>
+          )}
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Branch Name</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'የቅርንጫፍ ስም' : 'Branch Name'}
+            </label>
             <input
               required
               type="text"
               value={branchForm.name}
               onChange={(e) => setBranchForm({ ...branchForm, name: e.target.value })}
-              placeholder="e.g. Piassa Branch"
-              className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              placeholder={isAm ? 'ለምሳሌ፡ ፒያሳ ቅርንጫፍ' : 'e.g. Piassa Branch'}
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Branch Code</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'የቅርንጫፍ ኮድ' : 'Branch Code'}
+              </label>
               <input
                 required
                 type="text"
                 value={branchForm.code}
                 onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })}
                 placeholder="ADD-PIA-03"
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-base sm:text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">City</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'ከተማ' : 'City'}
+              </label>
               <input
                 required
                 type="text"
                 value={branchForm.city}
                 onChange={(e) => setBranchForm({ ...branchForm, city: e.target.value })}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm"
               />
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Street Address</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'አድራሻ' : 'Street Address'}
+            </label>
             <input
               required
               type="text"
               value={branchForm.address}
               onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })}
-              className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm"
             />
           </div>
-          <div className="flex justify-end gap-3 pt-2">
+          <div className="flex flex-col-reverse gap-2.5 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
+              disabled={branchSaving}
               onClick={() => setBranchModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={branchSaving}
+              className="min-h-[44px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {branchSaving ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

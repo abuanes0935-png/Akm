@@ -652,19 +652,47 @@ export async function createPurchaseAtomic(
   const id = sanitizeId('po');
   try {
     await runTransaction(db, async (tx) => {
+      // Read phase first (Firestore transactions require all reads before any writes)
+      const supplierRef = doc(db, 'suppliers', po.supplierId);
+      const supplierSnap = po.paymentStatus === 'unpaid' ? await tx.get(supplierRef) : null;
+
+      const qtyAdds = new Map<string, { quantity: number; unitCost: number }>();
       for (const item of po.items) {
-        const prodRef = doc(db, 'products', item.productId);
-        const prodSnap = await tx.get(prodRef);
+        const prev = qtyAdds.get(item.productId);
+        qtyAdds.set(item.productId, {
+          quantity: (prev?.quantity ?? 0) + item.quantity,
+          unitCost: item.unitCost,
+        });
+      }
+
+      const productUpdates = new Map<string, { stockQuantity: number; purchasePrice: number }>();
+      for (const [productId, delta] of qtyAdds.entries()) {
+        const prodSnap = await tx.get(doc(db, 'products', productId));
         if (prodSnap.exists()) {
           const data = prodSnap.data() as Product;
           if (data.trackingType === 'quantity') {
-            tx.update(prodRef, {
-              stockQuantity: (data.stockQuantity || 0) + item.quantity,
-              purchasePrice: item.unitCost,
+            productUpdates.set(productId, {
+              stockQuantity: (data.stockQuantity || 0) + delta.quantity,
+              purchasePrice: delta.unitCost,
             });
           }
         }
       }
+
+      const safeTotalCost = Math.max(0, Number(po.totalCost) || 0);
+
+      // Write phase
+      for (const [productId, next] of productUpdates.entries()) {
+        tx.update(doc(db, 'products', productId), next);
+      }
+
+      if (po.paymentStatus === 'unpaid' && supplierSnap?.exists() && safeTotalCost > 0) {
+        const currentPayable = (supplierSnap.data() as Supplier).balancePayable || 0;
+        tx.update(supplierRef, {
+          balancePayable: currentPayable + safeTotalCost,
+        });
+      }
+
       tx.set(doc(db, 'purchases', id), {
         ownerId: uid,
         branchId: po.branchId,
@@ -672,7 +700,7 @@ export async function createPurchaseAtomic(
         supplierId: po.supplierId,
         date: po.date,
         items: po.items,
-        totalCost: Math.max(0, Number(po.totalCost) || 0),
+        totalCost: safeTotalCost,
         paymentStatus: po.paymentStatus,
         createdAt: serverTimestamp(),
       });

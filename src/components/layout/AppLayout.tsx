@@ -3,6 +3,7 @@ import {
   BarChart3,
   Boxes,
   Building2,
+  Calendar,
   CreditCard,
   FileSpreadsheet,
   FolderTree,
@@ -10,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Package,
   Receipt,
   RotateCcw,
@@ -26,9 +28,8 @@ import {
   X,
 } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
-import { translations } from '../../i18n/translations';
+import { getRoleLabel, translations } from '../../i18n/translations';
 import type { PageId } from '../../types/shop';
-import { AiAssistantDrawer } from '../ai/AiAssistantDrawer';
 
 interface NavGroup {
   labelKey: keyof typeof translations.en.navGroups;
@@ -72,6 +73,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    labelKey: 'workspace',
+    items: [
+      { id: 'calendar', icon: Calendar },
+      { id: 'chat', icon: MessageSquare },
+    ],
+  },
+  {
     labelKey: 'administration',
     items: [
       { id: 'users', icon: UserCog },
@@ -100,11 +108,29 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const t = translations[language];
+  const isAm = language === 'am';
 
   const handleNavigate = (id: PageId) => {
     setCurrentPage(id);
     setMobileMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
   };
+
+  const bottomTabs: {
+    id: PageId | 'more';
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'dashboard', label: isAm ? 'ዋና ገጽ' : 'Home', icon: LayoutDashboard },
+    { id: 'pos', label: isAm ? 'ሽያጭ' : 'POS', icon: ShoppingCart },
+    { id: 'products', label: isAm ? 'ምርቶች' : 'Products', icon: Package },
+    { id: 'finance', label: isAm ? 'ፋይናንስ' : 'Finance', icon: Wallet },
+    { id: 'more', label: isAm ? 'ተጨማሪ' : 'More', icon: Menu },
+  ];
+
+  const primaryTabIds = new Set<PageId>(['dashboard', 'pos', 'products', 'finance']);
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0F172A] text-slate-200">
@@ -124,10 +150,10 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
-          aria-label="Close navigation"
+          className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          aria-label={isAm ? 'ዝርዝሩን ዝጋ' : 'Close navigation'}
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
 
@@ -145,7 +171,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                     key={id}
                     type="button"
                     onClick={() => handleNavigate(id)}
-                    className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                    className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                       isActive
                         ? 'bg-blue-600 text-white'
                         : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -161,18 +187,18 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         ))}
       </nav>
 
-      <div className="border-t border-slate-800 p-3">
+      <div className="border-t border-slate-800 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         <div className="mb-2 px-3 py-1.5">
           <p className="truncate text-xs font-semibold text-white">{activeUser.name}</p>
           <p className="truncate text-[11px] text-slate-400">
-            {activeUser.role.replace('_', ' ')}
+            {getRoleLabel(activeUser.role, language)}
             {persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}
           </p>
         </div>
         <button
           type="button"
           onClick={() => void logout()}
-          className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+          className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
         >
           <LogOut className="h-4 w-4 shrink-0 text-slate-400" />
           <span className="whitespace-nowrap">{t.signOut}</span>
@@ -182,7 +208,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-dvh w-full overflow-x-hidden bg-slate-50 text-slate-900">
       {/* Desktop fixed sidebar */}
       <aside className="hidden w-64 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen">
         {sidebarContent}
@@ -203,27 +229,29 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       {/* Main content area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top bar */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
-              aria-label="Open menu"
+              aria-label={isAm ? 'ዝርዝሩን ክፈት' : 'Open menu'}
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <span className="hidden text-slate-400 sm:inline">{t.appName}</span>
               <span className="hidden text-slate-300 sm:inline">/</span>
-              <span className="truncate font-medium text-slate-900">{t.pages[currentPage]}</span>
+              <span className="truncate font-semibold text-slate-900 sm:font-medium">
+                {t.pages[currentPage]}
+              </span>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {/* Branch selector */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+            {/* Desktop/tablet branch selector */}
             <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 md:flex">
-              <Building2 className="h-3.5 w-3.5 text-slate-500" />
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
               <select
                 aria-label={t.common.branch}
                 value={activeBranchId}
@@ -248,19 +276,19 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               <button
                 type="button"
                 onClick={() => setLanguage('en')}
-                className={`flex min-h-[32px] items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`flex min-h-[34px] items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors whitespace-nowrap sm:px-2.5 ${
                   language === 'en'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Globe className="h-3 w-3 hidden sm:inline" />
+                <Globe className="hidden h-3 w-3 sm:inline" />
                 EN
               </button>
               <button
                 type="button"
                 onClick={() => setLanguage('am')}
-                className={`flex min-h-[32px] items-center rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`flex min-h-[34px] items-center rounded-md px-2 text-xs font-medium transition-colors whitespace-nowrap sm:px-2.5 ${
                   language === 'am'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -272,9 +300,32 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </div>
         </header>
 
+        {/* Compact mobile branch selector */}
+        {branches.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-slate-200 bg-white/95 px-3 py-2 md:hidden">
+            <Building2 className="h-4 w-4 shrink-0 text-slate-500" />
+            <label htmlFor="mobile-branch-select" className="sr-only">
+              {t.common.branch}
+            </label>
+            <select
+              id="mobile-branch-select"
+              value={activeBranchId}
+              onChange={(e) => setActiveBranchId(e.target.value)}
+              className="min-h-[36px] flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-sm font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">{t.allBranches}</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Demo notice shown ONLY in temporary local demo mode */}
         {persistenceMode === 'demo' && (
-          <div className="border-b border-blue-200/80 bg-blue-50/70 px-4 py-2 sm:px-6">
+          <div className="border-b border-blue-200/80 bg-blue-50/70 px-3 py-2 sm:px-6">
             <div className="mx-auto flex max-w-7xl flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2 text-xs text-slate-700 sm:items-center">
                 <FileSpreadsheet className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-700 sm:mt-0" />
@@ -296,7 +347,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         )}
 
         {/* Viewport content */}
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-28 sm:px-6 sm:py-6 lg:pb-8">
           {inviteNotice && (
             <div
               className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
@@ -315,7 +366,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               <button
                 type="button"
                 onClick={clearInviteNotice}
-                aria-label="Dismiss notification"
+                aria-label={isAm ? 'ማሳወቂያውን ዝጋ' : 'Dismiss notification'}
                 className="rounded-lg p-1 hover:bg-black/5"
               >
                 <X className="h-3.5 w-3.5" />
@@ -326,10 +377,10 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           {isLoadingData ? (
             <div className="space-y-4">
               <div className="h-16 animate-pulse rounded-xl border border-slate-200 bg-white" />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white" />
-                <div className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white" />
-                <div className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white" />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white" />
+                <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white" />
+                <div className="col-span-2 h-24 animate-pulse rounded-xl border border-slate-200 bg-white sm:col-span-1" />
               </div>
             </div>
           ) : (
@@ -338,7 +389,33 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         </main>
       </div>
 
-      <AiAssistantDrawer />
+      {/* Fixed mobile bottom navigation bar */}
+      <nav
+        aria-label={isAm ? 'የታችኛው አሰሳ' : 'Mobile bottom navigation'}
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/98 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs lg:hidden"
+      >
+        <div className="grid grid-cols-5">
+          {bottomTabs.map(({ id, label, icon: Icon }) => {
+            const isActive =
+              id === 'more'
+                ? mobileMenuOpen || !primaryTabIds.has(currentPage)
+                : currentPage === id && !mobileMenuOpen;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => (id === 'more' ? setMobileMenuOpen(true) : handleNavigate(id))}
+                className={`flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[10px] font-medium transition-colors ${
+                  isActive ? 'text-blue-600' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${isActive ? 'text-blue-600' : 'text-slate-500'}`} />
+                <span className="max-w-full truncate leading-tight">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 };

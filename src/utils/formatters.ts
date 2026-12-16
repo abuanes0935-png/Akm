@@ -1,5 +1,22 @@
 import type { Language } from '../types/shop';
 
+const AMHARIC_WEEKDAYS = ['እሁድ', 'ሰኞ', 'ማክሰ', 'ረቡዕ', 'ሐሙስ', 'ዓርብ', 'ቅዳሜ'];
+
+const AMHARIC_MONTHS = [
+  'ጃን',
+  'ፌብ',
+  'ማር',
+  'ኤፕ',
+  'ሜይ',
+  'ጁን',
+  'ጁላይ',
+  'ኦገ',
+  'ሴፕ',
+  'ኦክ',
+  'ኖቬ',
+  'ዲሴ',
+];
+
 export function formatETB(amount: number, lang: Language = 'en'): string {
   const safeValue = Number.isFinite(amount) ? amount : 0;
   const formatted = new Intl.NumberFormat('en-US', {
@@ -17,9 +34,19 @@ export function formatCompactETB(amount: number, lang: Language = 'en'): string 
   return lang === 'am' ? `${formatted} ብር` : `ETB ${formatted}`;
 }
 
-export function formatDateShort(isoDate: string): string {
+export function formatWeekdayShort(date: Date, lang: Language = 'en'): string {
+  if (lang === 'am') {
+    return AMHARIC_WEEKDAYS[date.getDay()] ?? '';
+  }
+  return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(date);
+}
+
+export function formatDateShort(isoDate: string, lang: Language = 'en'): string {
   const d = new Date(isoDate);
   if (Number.isNaN(d.getTime())) return isoDate;
+  if (lang === 'am') {
+    return `${AMHARIC_MONTHS[d.getMonth()] ?? ''} ${d.getDate()}, ${d.getFullYear()}`;
+  }
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',

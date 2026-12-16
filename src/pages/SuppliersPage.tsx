@@ -9,8 +9,10 @@ import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const SuppliersPage: React.FC = () => {
-  const { language, suppliers, addSupplier, updateSupplier, deleteSupplier } = useShopStore();
+  const { language, persistenceMode, suppliers, addSupplier, updateSupplier, deleteSupplier } = useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
+  const defaultCity = isAm ? 'አዲስ አበባ' : 'Addis Ababa';
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [deletingSupplier, setDeletingSupplier] = useState<Supplier | null>(null);
@@ -20,7 +22,7 @@ export const SuppliersPage: React.FC = () => {
     contactPerson: '',
     phone: '',
     email: '',
-    city: 'Addis Ababa',
+    city: defaultCity,
     balancePayable: '0',
   });
 
@@ -31,7 +33,7 @@ export const SuppliersPage: React.FC = () => {
       contactPerson: '',
       phone: '',
       email: '',
-      city: 'Addis Ababa',
+      city: defaultCity,
       balancePayable: '0',
     });
     setModalOpen(true);
@@ -44,7 +46,7 @@ export const SuppliersPage: React.FC = () => {
       contactPerson: sup.contactPerson === '-' ? '' : sup.contactPerson,
       phone: sup.phone === '-' ? '' : sup.phone,
       email: sup.email === '-' ? '' : sup.email,
-      city: sup.city === '-' ? 'Addis Ababa' : sup.city,
+      city: sup.city === '-' ? defaultCity : sup.city,
       balancePayable: String(sup.balancePayable),
     });
     setModalOpen(true);
@@ -72,7 +74,7 @@ export const SuppliersPage: React.FC = () => {
       contactPerson: '',
       phone: '',
       email: '',
-      city: 'Addis Ababa',
+      city: defaultCity,
       balancePayable: '0',
     });
     setModalOpen(false);
@@ -92,9 +94,13 @@ export const SuppliersPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${suppliers.length} ${t.common.totalCount} · ${t.demoRecordBadge}`}
+        meta={`${suppliers.length} ${t.common.totalCount}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
         title={t.pages.suppliers}
-        subtitle="Wholesalers, import distributors, and payable balance tracking."
+        subtitle={
+          isAm
+            ? 'የጅምላ አቅራቢዎች፣ አስመጪዎች እና የሚከፈል ቀሪ ዕዳ ክትትል።'
+            : 'Wholesalers, import distributors, and payable balance tracking.'
+        }
         action={
           <button
             type="button"
@@ -102,7 +108,7 @@ export const SuppliersPage: React.FC = () => {
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            Add Supplier
+            {isAm ? 'አቅራቢ ጨምር' : 'Add Supplier'}
           </button>
         }
       />
@@ -112,10 +118,10 @@ export const SuppliersPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">Supplier Name</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">City</th>
-                <th className="px-4 py-3 text-right">Balance Payable</th>
+                <th className="px-5 py-3">{isAm ? 'የአቅራቢ ስም' : 'Supplier Name'}</th>
+                <th className="px-4 py-3">{isAm ? 'ተጠሪ / ስልክ' : 'Contact'}</th>
+                <th className="px-4 py-3">{isAm ? 'ከተማ' : 'City'}</th>
+                <th className="px-4 py-3 text-right">{isAm ? 'የሚከፈል ቀሪ ዕዳ' : 'Balance Payable'}</th>
                 <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
@@ -169,12 +175,16 @@ export const SuppliersPage: React.FC = () => {
           setModalOpen(false);
           setEditingSupplier(null);
         }}
-        title={editingSupplier ? `${t.common.edit} Supplier` : 'Add Supplier'}
+        title={
+          editingSupplier
+            ? (isAm ? 'አቅራቢ አስተካክል' : `${t.common.edit} Supplier`)
+            : (isAm ? 'አቅራቢ ጨምር' : 'Add Supplier')
+        }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Company Name</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'የድርጅት ስም' : 'Company Name'}</label>
               <input
                 required
                 type="text"
@@ -184,7 +194,7 @@ export const SuppliersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Contact Person</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ተጠሪ' : 'Contact Person'}</label>
               <input
                 type="text"
                 value={form.contactPerson}
@@ -193,7 +203,7 @@ export const SuppliersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ስልክ' : 'Phone'}</label>
               <input
                 type="text"
                 value={form.phone}
@@ -202,7 +212,7 @@ export const SuppliersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Email</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ኢሜይል' : 'Email'}</label>
               <input
                 type="email"
                 value={form.email}
@@ -211,7 +221,7 @@ export const SuppliersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">City</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ከተማ' : 'City'}</label>
               <input
                 type="text"
                 value={form.city}
@@ -221,7 +231,7 @@ export const SuppliersPage: React.FC = () => {
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Balance Payable (ETB)
+                {isAm ? 'የሚከፈል ቀሪ ዕዳ (ብር)' : 'Balance Payable (ETB)'}
               </label>
               <input
                 type="number"

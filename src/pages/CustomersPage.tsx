@@ -11,6 +11,7 @@ import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 export const CustomersPage: React.FC = () => {
   const {
     language,
+    persistenceMode,
     customers,
     branches,
     activeBranchId,
@@ -19,6 +20,7 @@ export const CustomersPage: React.FC = () => {
     deleteCustomer,
   } = useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -131,9 +133,13 @@ export const CustomersPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${filtered.length} ${t.common.totalCount} · ${t.demoRecordBadge}`}
+        meta={`${filtered.length} ${t.common.totalCount}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
         title={t.pages.customers}
-        subtitle="Retail and sub-dealer profiles with credit limits and active balances."
+        subtitle={
+          isAm
+            ? 'የችርቻሮ እና የንዑስ አከፋፋይ ደንበኞች የብድር ገደብ እና ያልተከፈለ ዕዳ መዝገብ።'
+            : 'Retail and sub-dealer profiles with credit limits and active balances.'
+        }
         action={
           <button
             type="button"
@@ -141,7 +147,7 @@ export const CustomersPage: React.FC = () => {
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            Add Customer
+            {isAm ? 'ደንበኛ ጨምር' : 'Add Customer'}
           </button>
         }
       />
@@ -152,7 +158,7 @@ export const CustomersPage: React.FC = () => {
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search customer name or phone..."
+          placeholder={isAm ? 'የደንበኛ ስም ወይም ስልክ ቁጥር ይፈልጉ...' : 'Search customer name or phone...'}
           className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
         />
       </div>
@@ -162,10 +168,10 @@ export const CustomersPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">Customer</th>
-                <th className="px-4 py-3">Phone / Address</th>
-                <th className="px-4 py-3 text-right">Credit Limit</th>
-                <th className="px-4 py-3 text-right">Outstanding Debt</th>
+                <th className="px-5 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
+                <th className="px-4 py-3">{isAm ? 'ስልክ / አድራሻ' : 'Phone / Address'}</th>
+                <th className="px-4 py-3 text-right">{isAm ? 'የብድር ገደብ' : 'Credit Limit'}</th>
+                <th className="px-4 py-3 text-right">{isAm ? 'ያልተከፈለ ዕዳ' : 'Outstanding Debt'}</th>
                 <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
@@ -223,12 +229,16 @@ export const CustomersPage: React.FC = () => {
           setModalOpen(false);
           setEditingCustomer(null);
         }}
-        title={editingCustomer ? `${t.common.edit} Customer` : 'Register Customer'}
+        title={
+          editingCustomer
+            ? (isAm ? 'ደንበኛ አስተካክል' : `${t.common.edit} Customer`)
+            : (isAm ? 'ደንበኛ መዝግብ' : 'Register Customer')
+        }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ሙሉ ስም' : 'Full Name'}</label>
               <input
                 required
                 type="text"
@@ -238,7 +248,7 @@ export const CustomersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ስልክ' : 'Phone'}</label>
               <input
                 required
                 type="text"
@@ -249,7 +259,9 @@ export const CustomersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Credit Limit (ETB)</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'የብድር ገደብ (ብር)' : 'Credit Limit (ETB)'}
+              </label>
               <input
                 type="number"
                 min={0}
@@ -259,7 +271,7 @@ export const CustomersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Email</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ኢሜይል' : 'Email'}</label>
               <input
                 type="email"
                 value={form.email}
@@ -268,7 +280,7 @@ export const CustomersPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'አድራሻ' : 'Address'}</label>
               <input
                 type="text"
                 value={form.address}
@@ -277,7 +289,7 @@ export const CustomersPage: React.FC = () => {
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Notes</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ማስታወሻ' : 'Notes'}</label>
               <input
                 type="text"
                 value={form.notes}

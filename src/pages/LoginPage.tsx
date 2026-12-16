@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, Globe, Link2, Smartphone } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { useShopStore } from '../context/ShopStoreContext';
-import { translations } from '../i18n/translations';
+import { getRoleLabel, translations } from '../i18n/translations';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -46,7 +46,12 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await loginWithGoogleAccount();
       if (!res.ok) {
-        setAuthError(res.error ?? 'Could not complete Google Sign-In.');
+        setAuthError(
+          res.error ??
+            (language === 'am'
+              ? 'በ Google መግባት አልተቻለም።'
+              : 'Could not complete Google Sign-In.')
+        );
       }
     } finally {
       setSigningIn(false);
@@ -59,9 +64,9 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0F172A] lg:flex-row">
+    <div className="flex min-h-dvh flex-col bg-[#0F172A] lg:flex-row">
       {/* Left Brand / Navy Panel */}
-      <div className="flex flex-col justify-between p-8 text-white lg:w-5/12 lg:p-12">
+      <div className="flex flex-col justify-between p-5 text-white sm:p-8 lg:w-5/12 lg:p-12">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600">
@@ -93,38 +98,52 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="my-10 max-w-md">
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-white text-balance">
+        <div className="my-5 max-w-md sm:my-8 lg:my-10">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-white text-balance sm:text-3xl">
             {lt.heading}
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-300">{lt.subheading}</p>
+          <p className="mt-2 text-xs leading-relaxed text-slate-300 sm:mt-3 sm:text-sm">{lt.subheading}</p>
 
-          <dl className="mt-8 space-y-3 border-t border-slate-800 pt-6 text-xs text-slate-300">
+          <dl className="mt-6 hidden space-y-3 border-t border-slate-800 pt-6 text-xs text-slate-300 sm:block lg:mt-8">
             <div className="flex justify-between">
-              <dt className="text-slate-400">IMEI Architecture</dt>
-              <dd className="font-medium text-white">Dual-SIM + Duplicate Guard</dd>
+              <dt className="text-slate-400">
+                {language === 'am' ? 'የ IMEI ስርዓት' : 'IMEI Architecture'}
+              </dt>
+              <dd className="font-medium text-white">
+                {language === 'am' ? 'ባለሁለት ሲም + ድግግሞሽ መከላከያ' : 'Dual-SIM + Duplicate Guard'}
+              </dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-slate-400">Currency & Locale</dt>
-              <dd className="font-medium text-white">ETB · English & Amharic</dd>
+              <dt className="text-slate-400">
+                {language === 'am' ? 'ገንዘብ እና ቋንቋ' : 'Currency & Locale'}
+              </dt>
+              <dd className="font-medium text-white">
+                {language === 'am' ? 'ብር (ETB) · አማርኛ እና English' : 'ETB · English & Amharic'}
+              </dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-slate-400">Multi-Branch</dt>
-              <dd className="font-medium text-white">Branch-scoped Stock & POS</dd>
+              <dt className="text-slate-400">
+                {language === 'am' ? 'ብዙ ቅርንጫፎች' : 'Multi-Branch'}
+              </dt>
+              <dd className="font-medium text-white">
+                {language === 'am' ? 'በቅርንጫፍ የተከፋፈለ ክምችት እና POS' : 'Branch-scoped Stock & POS'}
+              </dd>
             </div>
           </dl>
         </div>
 
-        <p className="text-xs text-slate-400">{lt.phase1Notice}</p>
+        <p className="hidden text-xs text-slate-400 sm:block">{lt.phase1Notice}</p>
       </div>
 
       {/* Right White Sign-in Card */}
-      <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 sm:p-10">
-        <div className="w-full max-w-md space-y-6 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+      <div className="flex flex-1 items-center justify-center bg-slate-50 p-4 pb-20 sm:p-10">
+        <div className="w-full max-w-md space-y-5 rounded-xl border border-slate-200 bg-white p-5 sm:space-y-6 sm:p-8">
           <div>
             <h2 className="font-display text-xl font-semibold text-slate-900">{t.pages.login}</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Sign in with your Google account to access your saved shop records.
+              {language === 'am'
+                ? 'የተቀመጡ የሱቅ መዝገቦችዎን ለማግኘት በ Google መለያዎ ይግቡ።'
+                : 'Sign in with your Google account to access your saved shop records.'}
             </p>
           </div>
 
@@ -184,7 +203,11 @@ export const LoginPage: React.FC = () => {
                 d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
               />
             </svg>
-            {signingIn ? 'Signing in...' : lt.googleSignInButton}
+            {signingIn
+              ? language === 'am'
+                ? 'በመግባት ላይ...'
+                : 'Signing in...'
+              : lt.googleSignInButton}
           </button>
 
           <form onSubmit={handleDemoSubmit} className="space-y-4 border-t border-slate-200 pt-5">
@@ -205,8 +228,8 @@ export const LoginPage: React.FC = () => {
                     }`}
                   >
                     <p className="truncate text-xs font-semibold">{u.name}</p>
-                    <p className="text-[11px] capitalize text-slate-500">
-                      {u.role.replace('_', ' ')}
+                    <p className="text-[11px] text-slate-500">
+                      {getRoleLabel(u.role, language)}
                     </p>
                   </button>
                 );

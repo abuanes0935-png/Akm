@@ -1,8 +1,14 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle, ArrowRight, Plus, ShoppingCart } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
-import { translations } from '../i18n/translations';
-import { formatCompactETB, formatDateShort, formatETB, isSameDay } from '../utils/formatters';
+import { getPaymentMethodLabel, translations } from '../i18n/translations';
+import {
+  formatCompactETB,
+  formatDateShort,
+  formatETB,
+  formatWeekdayShort,
+  isSameDay,
+} from '../utils/formatters';
 import { MetricCard } from '../components/ui/MetricCard';
 import { PageHeader } from '../components/ui/PageHeader';
 
@@ -23,6 +29,7 @@ export const DashboardPage: React.FC = () => {
 
   const t = translations[language];
   const d = t.dashboard;
+  const isAm = language === 'am';
 
   const visibleProducts = useMemo(
     () => products.filter((p) => activeBranchId === 'all' || p.branchId === activeBranchId),
@@ -98,12 +105,12 @@ export const DashboardPage: React.FC = () => {
         );
         return sum + Math.max(0, gross - s.discount);
       }, 0);
-      const label = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(dt);
+      const label = formatWeekdayShort(dt, language);
       days.push({ label, sales: revenue, profit });
     }
     const maxVal = Math.max(1, ...days.map((day) => day.sales));
     return { days, maxVal };
-  }, [visibleSales]);
+  }, [visibleSales, language]);
 
   const activeBranchName =
     activeBranchId === 'all'
@@ -111,28 +118,28 @@ export const DashboardPage: React.FC = () => {
       : branches.find((b) => b.id === activeBranchId)?.name ?? t.allBranches;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         meta={persistenceMode === 'demo' ? `${activeBranchName} · ${t.demoRecordBadge}` : activeBranchName}
         title={t.pages.dashboard}
         subtitle={d.subtitle}
         action={
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setCurrentPage('products')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 sm:min-h-[40px] sm:gap-2 sm:px-4"
             >
-              <Plus className="h-4 w-4" />
-              {d.registerProductAction}
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="truncate">{d.registerProductAction}</span>
             </button>
             <button
               type="button"
               onClick={() => setCurrentPage('pos')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700 sm:min-h-[40px] sm:gap-2 sm:px-4"
             >
-              <ShoppingCart className="h-4 w-4" />
-              {d.quickPosAction}
+              <ShoppingCart className="h-4 w-4 shrink-0" />
+              <span className="truncate">{d.quickPosAction}</span>
             </button>
           </div>
         }
@@ -161,7 +168,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* Primary KPI Strip */}
-      <section aria-label="Key business metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <section aria-label="Key business metrics" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <MetricCard
           label={d.totalProducts}
           value={String(metrics.totalProducts)}
@@ -193,7 +200,7 @@ export const DashboardPage: React.FC = () => {
           value={String(metrics.lowStockItems.length)}
           caption={
             metrics.lowStockItems.length > 0
-              ? `${metrics.lowStockItems.length} ${d.unitsRemaining}`
+              ? `${metrics.lowStockItems.length} ${isAm ? 'ምርቶች' : 'items low'}`
               : d.noLowStock
           }
           tone={metrics.lowStockItems.length > 0 ? 'warning' : 'positive'}
@@ -209,9 +216,9 @@ export const DashboardPage: React.FC = () => {
       </section>
 
       {/* Chart & Low Stock Split */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <section className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* 7-Day Sales & Profit Chart */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-8">
           <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900">
@@ -239,12 +246,12 @@ export const DashboardPage: React.FC = () => {
                 <div key={day.label} className="group flex h-full flex-col items-center justify-end gap-1.5">
                   <div className="flex h-full w-full items-end justify-center gap-1">
                     <div
-                      title={`${day.label} Sales: ${formatCompactETB(day.sales, language)}`}
+                      title={`${day.label} ${isAm ? 'ሽያጭ' : 'Sales'}: ${formatCompactETB(day.sales, language)}`}
                       style={{ height: `${salesHeight}%` }}
                       className="w-3.5 rounded-t bg-[#0F172A] transition-opacity group-hover:opacity-85 sm:w-5"
                     />
                     <div
-                      title={`${day.label} Profit: ${formatCompactETB(day.profit, language)}`}
+                      title={`${day.label} ${isAm ? 'ትርፍ' : 'Profit'}: ${formatCompactETB(day.profit, language)}`}
                       style={{ height: `${profitHeight}%` }}
                       className="w-2.5 rounded-t bg-blue-600 transition-opacity group-hover:opacity-85 sm:w-3.5"
                     />
@@ -266,7 +273,7 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         {/* Low Stock Alerts */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-4">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-slate-900">
               {d.lowStockAlerts}
@@ -305,9 +312,9 @@ export const DashboardPage: React.FC = () => {
       </section>
 
       {/* Recent Transactions */}
-      <section className="rounded-xl border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div>
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900">
               {d.recentTransactions}
             </h2>
@@ -316,51 +323,86 @@ export const DashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setCurrentPage('reports')}
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
           >
             {d.viewAll}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">Invoice</th>
-                <th className="px-5 py-3">{t.pages.customers}</th>
-                <th className="px-5 py-3">{t.common.date}</th>
-                <th className="px-5 py-3">{t.pos.paymentMethod}</th>
-                <th className="px-5 py-3 text-right">{t.common.amount}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
+        {visibleSales.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-slate-500">
+            {isAm ? 'እስካሁን የተመዘገበ ሽያጭ የለም።' : 'No sales recorded yet.'}
+          </p>
+        ) : (
+          <>
+            <div className="divide-y divide-slate-100 md:hidden">
               {visibleSales.slice(0, 6).map((sale) => (
-                <tr key={sale.id} className="hover:bg-slate-50/70">
-                  <td className="px-5 py-3 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
-                    {sale.invoiceNumber}
-                  </td>
-                  <td className="px-5 py-3 text-slate-700">{sale.customerName}</td>
-                  <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
-                    {formatDateShort(sale.date)}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-600 whitespace-nowrap">
-                    {sale.paymentMethod.replace('_', ' ').toUpperCase()}
+                <div key={sale.id} className="space-y-1.5 px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-slate-900">{sale.customerName}</p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {sale.invoiceNumber} · {formatDateShort(sale.date, language)}
+                      </p>
+                    </div>
+                    <p className="shrink-0 font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                      {formatETB(sale.total, language)}
+                    </p>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {getPaymentMethodLabel(sale.paymentMethod, language)}
                     {sale.debtAmount > 0 && (
-                      <span className="text-amber-700">
+                      <span className="font-medium text-amber-700">
                         {' '}
-                        · {formatETB(sale.debtAmount, language)} due
+                        · {formatETB(sale.debtAmount, language)} {isAm ? 'ቀሪ' : 'due'}
                       </span>
                     )}
-                  </td>
-                  <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                    {formatETB(sale.total, language)}
-                  </td>
-                </tr>
+                  </p>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'ደረሰኝ' : 'Invoice'}</th>
+                    <th className="px-5 py-3">{t.pages.customers}</th>
+                    <th className="px-5 py-3">{t.common.date}</th>
+                    <th className="px-5 py-3">{t.pos.paymentMethod}</th>
+                    <th className="px-5 py-3 text-right">{t.common.amount}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleSales.slice(0, 6).map((sale) => (
+                    <tr key={sale.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                        {sale.invoiceNumber}
+                      </td>
+                      <td className="px-5 py-3 text-slate-700">{sale.customerName}</td>
+                      <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
+                        {formatDateShort(sale.date, language)}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-slate-600 whitespace-nowrap">
+                        {getPaymentMethodLabel(sale.paymentMethod, language)}
+                        {sale.debtAmount > 0 && (
+                          <span className="text-amber-700">
+                            {' '}
+                            · {formatETB(sale.debtAmount, language)} {isAm ? 'ቀሪ' : 'due'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatETB(sale.total, language)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

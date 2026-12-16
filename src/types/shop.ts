@@ -17,6 +17,8 @@ export type PageId =
   | 'expenses'
   | 'finance'
   | 'reports'
+  | 'calendar'
+  | 'chat'
   | 'users'
   | 'settings';
 

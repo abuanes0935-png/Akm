@@ -59,9 +59,17 @@ const STANDARD_CATEGORY_PRESETS: {
 ];
 
 export const CategoriesPage: React.FC = () => {
-  const { language, categories, products, addCategory, updateCategory, deleteCategory } =
-    useShopStore();
+  const {
+    language,
+    persistenceMode,
+    categories,
+    products,
+    addCategory,
+    updateCategory,
+    deleteCategory,
+  } = useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
@@ -147,9 +155,17 @@ export const CategoriesPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${categories.length} ${t.common.totalCount} · ${t.demoRecordBadge}`}
+        meta={
+          persistenceMode === 'demo'
+            ? `${categories.length} ${t.common.totalCount} · ${t.demoRecordBadge}`
+            : `${categories.length} ${t.common.totalCount}`
+        }
         title={t.pages.categories}
-        subtitle="Configure IMEI-tracked device categories vs quantity-tracked accessory categories."
+        subtitle={
+          isAm
+            ? 'በ IMEI የሚቆጠሩ የስልክ ምድቦችን እና በብዛት የሚቆጠሩ የተጨማሪ ዕቃ ምድቦችን ያስተዳድሩ።'
+            : 'Configure IMEI-tracked device categories vs quantity-tracked accessory categories.'
+        }
         action={
           <button
             type="button"
@@ -191,10 +207,10 @@ export const CategoriesPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">Category (EN / አማ)</th>
+                <th className="px-5 py-3">{isAm ? 'ምድብ (EN / አማ)' : 'Category (EN / አማ)'}</th>
                 <th className="px-5 py-3">{t.products.trackingMode}</th>
-                <th className="px-5 py-3">Description</th>
-                <th className="px-5 py-3 text-right">Products</th>
+                <th className="px-5 py-3">{isAm ? 'መግለጫ' : 'Description'}</th>
+                <th className="px-5 py-3 text-right">{t.pages.products}</th>
                 <th className="px-5 py-3 text-right">{t.common.actions}</th>
               </tr>
             </thead>
@@ -204,11 +220,13 @@ export const CategoriesPage: React.FC = () => {
                 return (
                   <tr key={cat.id} className="hover:bg-slate-50/70">
                     <td className="px-5 py-3.5">
-                      <p className="font-medium text-slate-900">{cat.nameEn}</p>
-                      <p className="text-xs text-slate-500">{cat.nameAm}</p>
+                      <p className="font-medium text-slate-900">{isAm ? cat.nameAm : cat.nameEn}</p>
+                      <p className="text-xs text-slate-500">{isAm ? cat.nameEn : cat.nameAm}</p>
                     </td>
                     <td className="px-5 py-3.5 text-xs font-medium text-slate-700">
-                      {cat.trackingType === 'imei' ? 'IMEI Unit Tracking' : 'Quantity Tracking'}
+                      {cat.trackingType === 'imei'
+                        ? t.products.imeiTracked
+                        : t.products.quantityTracked}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">{cat.description}</td>
                     <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
@@ -254,7 +272,9 @@ export const CategoriesPage: React.FC = () => {
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Name (English)</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'ስም (በእንግሊዝኛ)' : 'Name (English)'}
+            </label>
             <input
               required
               type="text"
@@ -264,7 +284,9 @@ export const CategoriesPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Name (Amharic)</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'ስም (በአማርኛ)' : 'Name (Amharic)'}
+            </label>
             <input
               type="text"
               value={nameAm}
@@ -279,12 +301,18 @@ export const CategoriesPage: React.FC = () => {
               onChange={(e) => setTrackingType(e.target.value as TrackingType)}
               className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
             >
-              <option value="imei">IMEI Tracking (Smartphones / Cellular)</option>
-              <option value="quantity">Quantity Tracking (Accessories)</option>
+              <option value="imei">
+                {isAm ? 'በ IMEI መከታተያ (ስማርትፎኖች)' : 'IMEI Tracking (Smartphones / Cellular)'}
+              </option>
+              <option value="quantity">
+                {isAm ? 'በብዛት መከታተያ (ተጨማሪ ዕቃዎች)' : 'Quantity Tracking (Accessories)'}
+              </option>
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Description</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'መግለጫ' : 'Description'}
+            </label>
             <input
               type="text"
               value={description}

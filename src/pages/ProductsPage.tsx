@@ -11,11 +11,11 @@ import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 import { EmptyState } from '../components/ui/EmptyState';
 
 const PRESET_PRODUCT_IMAGES = [
-  { label: 'Flagship Titanium Phone', url: '/src/assets/images/phone_pro_titanium_1797272586021.jpg' },
-  { label: 'Obsidian Android Phone', url: '/src/assets/images/phone_obsidian_android_1797272588201.jpg' },
-  { label: 'Midnight Blue Phone', url: '/src/assets/images/phone_blue_midrange_1797272586971.jpg' },
-  { label: 'Wireless Earbuds', url: '/src/assets/images/accessory_earbuds_case_1797272586755.jpg' },
-  { label: 'USB-C Fast Charger', url: '/src/assets/images/accessory_fast_charger_1797272586684.jpg' },
+  { labelEn: 'Flagship Titanium Phone', labelAm: 'ፕሮ ታይታኒየም ስማርትፎን', url: '/src/assets/images/phone_pro_titanium_1797272586021.jpg' },
+  { labelEn: 'Obsidian Android Phone', labelAm: 'ጥቁር አንድሮይድ ስማርትፎን', url: '/src/assets/images/phone_obsidian_android_1797272588201.jpg' },
+  { labelEn: 'Midnight Blue Phone', labelAm: 'ሰማያዊ ስማርትፎን', url: '/src/assets/images/phone_blue_midrange_1797272586971.jpg' },
+  { labelEn: 'Wireless Earbuds', labelAm: 'ዋየርለስ ኤርባድስ', url: '/src/assets/images/accessory_earbuds_case_1797272586755.jpg' },
+  { labelEn: 'USB-C Fast Charger', labelAm: 'ፈጣን ቻርጀር (USB-C)', url: '/src/assets/images/accessory_fast_charger_1797272586684.jpg' },
 ];
 
 interface InlineImeiEntry {
@@ -48,6 +48,7 @@ export const ProductsPage: React.FC = () => {
   const t = translations[language];
   const pt = t.products;
   const it = t.imei;
+  const isAm = language === 'am';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -410,8 +411,8 @@ export const ProductsPage: React.FC = () => {
           const createdBranch = await addBranch({
             name: newBranchName.trim(),
             code: `${codeSlug || 'BR'}-${String(branches.length + 1).padStart(2, '0')}`,
-            city: 'Addis Ababa',
-            address: 'Main Street',
+            city: isAm ? 'አዲስ አበባ' : 'Addis Ababa',
+            address: isAm ? 'ዋና መንገድ' : 'Main Street',
             isPrimary: branches.length === 0,
           });
           resolvedBranchId = createdBranch.id;
@@ -440,7 +441,7 @@ export const ProductsPage: React.FC = () => {
         });
 
         if (!res.ok || !res.product) {
-          setFormError(res.error ?? 'Could not update product.');
+          setFormError(res.error ?? (isAm ? 'ምርቱን ማዘመን አልተቻለም።' : 'Could not update product.'));
           return;
         }
 
@@ -474,7 +475,7 @@ export const ProductsPage: React.FC = () => {
       });
 
       if (!res.ok || !res.product) {
-        setFormError(res.error ?? 'Could not register product.');
+        setFormError(res.error ?? (isAm ? 'ምርቱን መመዝገብ አልተቻለም።' : 'Could not register product.'));
         return;
       }
 
@@ -495,7 +496,7 @@ export const ProductsPage: React.FC = () => {
                 ? it.duplicateError
                 : imeiRes.error === 'invalidFormatError'
                 ? it.invalidFormatError
-                : imeiRes.error ?? 'Failed to register IMEI.'
+                : imeiRes.error ?? (isAm ? 'IMEI መመዝገብ አልተቻለም።' : 'Failed to register IMEI.')
             );
             return;
           }
@@ -525,7 +526,7 @@ export const ProductsPage: React.FC = () => {
         stockQuantity: '0',
       }));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save product.');
+      setFormError(err instanceof Error ? err.message : (isAm ? 'ምርቱን ማስቀመጥ አልተቻለም።' : 'Failed to save product.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -549,7 +550,7 @@ export const ProductsPage: React.FC = () => {
           <button
             type="button"
             onClick={openModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {pt.addProduct}
@@ -607,14 +608,14 @@ export const ProductsPage: React.FC = () => {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center rounded-lg bg-slate-100 p-1">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="flex w-full items-center overflow-x-auto rounded-lg bg-slate-100 p-1 sm:w-auto">
             {(['all', 'imei', 'quantity'] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => setTrackingFilter(mode)}
-                className={`min-h-[32px] rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] flex-1 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap sm:min-h-[32px] sm:flex-none ${
                   trackingFilter === mode
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -631,33 +632,35 @@ export const ProductsPage: React.FC = () => {
             ))}
           </div>
 
-          <select
-            aria-label={pt.category}
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-          >
-            <option value="all">{pt.allCategories}</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {language === 'am' ? c.nameAm : c.nameEn}
-              </option>
-            ))}
-          </select>
+          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:items-center">
+            <select
+              aria-label={pt.category}
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="min-h-[44px] min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none sm:min-h-[40px]"
+            >
+              <option value="all">{pt.allCategories}</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {language === 'am' ? c.nameAm : c.nameEn}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label={pt.brand}
-            value={brandFilter}
-            onChange={(e) => setBrandFilter(e.target.value)}
-            className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-          >
-            <option value="all">{pt.allBrands}</option>
-            {brands.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label={pt.brand}
+              value={brandFilter}
+              onChange={(e) => setBrandFilter(e.target.value)}
+              className="min-h-[44px] min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none sm:min-h-[40px]"
+            >
+              <option value="all">{pt.allBrands}</option>
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -670,7 +673,98 @@ export const ProductsPage: React.FC = () => {
         />
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="overflow-x-auto">
+          <div className="divide-y divide-slate-100 md:hidden">
+            {filteredProducts.map((product) => {
+              const brand = brands.find((b) => b.id === product.brandId)?.name ?? '-';
+              const cat = categories.find((c) => c.id === product.categoryId);
+              const catName = cat ? (language === 'am' ? cat.nameAm : cat.nameEn) : '-';
+              const stock = getProductStock(product.id);
+              const lowStock = stock <= product.lowStockThreshold;
+              const unitProfit = product.sellingPrice - product.purchasePrice;
+              const marginPct =
+                product.sellingPrice > 0 ? Math.round((unitProfit / product.sellingPrice) * 100) : 0;
+
+              return (
+                <div key={product.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <ProductImage src={product.imageUrl} alt={product.name} className="h-12 w-12 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{product.name}</p>
+                        <p className="truncate text-xs text-slate-500">
+                          {brand} · {catName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                          {product.sku}
+                          {product.trackingType === 'imei' ? ` · ${product.ram}/${product.storage}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(product)}
+                        aria-label={`${t.common.edit} ${product.name}`}
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingProduct(product)}
+                        aria-label={`${t.common.delete} ${product.name}`}
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                    <div>
+                      <p className="text-[10px] text-slate-500">{pt.sellingPrice}</p>
+                      <p className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {formatETB(product.sellingPrice, language)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-500">{pt.margin}</p>
+                      <p className={`font-mono font-semibold tabular-nums ${unitProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {marginPct}%
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] text-slate-500">{pt.stock}</p>
+                      <p className={`font-mono font-semibold tabular-nums ${lowStock ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {stock} {lowStock ? (isAm ? '· ዝቅ' : '· Low') : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      {pt.purchasePrice}:{' '}
+                      <span className="font-mono tabular-nums">{formatETB(product.purchasePrice, language)}</span>
+                    </span>
+                    {product.trackingType === 'imei' ? (
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage('imei')}
+                        className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                      >
+                        <Smartphone className="h-3.5 w-3.5" />
+                        IMEI
+                      </button>
+                    ) : (
+                      <span>{pt.quantityLabel}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
@@ -727,7 +821,7 @@ export const ProductsPage: React.FC = () => {
                             className="inline-flex items-center gap-1.5 font-medium text-blue-700 hover:underline"
                           >
                             <Smartphone className="h-3.5 w-3.5" />
-                            IMEI {product.dualSim ? '(Dual-SIM)' : '(Single)'}
+                            IMEI {product.dualSim ? (isAm ? '(ባለሁለት ሲም)' : '(Dual-SIM)') : (isAm ? '(ነጠላ ሲም)' : '(Single)')}
                           </button>
                         ) : (
                           <span>{pt.quantityLabel}</span>
@@ -756,7 +850,7 @@ export const ProductsPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
                         <span className={lowStock ? 'text-amber-700' : 'text-emerald-700'}>
-                          {stock} {lowStock ? '· Low' : ''}
+                          {stock} {lowStock ? (isAm ? '· ዝቅተኛ' : '· Low') : ''}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
@@ -815,7 +909,7 @@ export const ProductsPage: React.FC = () => {
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Samsung Galaxy A55 5G 256GB"
+                placeholder={isAm ? 'ለምሳሌ፡ Samsung Galaxy A55 5G 256GB' : 'e.g. Samsung Galaxy A55 5G 256GB'}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -936,7 +1030,7 @@ export const ProductsPage: React.FC = () => {
                 type="text"
                 value={form.color}
                 onChange={(e) => setForm({ ...form, color: e.target.value })}
-                placeholder="Awesome Navy"
+                placeholder={isAm ? 'ለምሳሌ፡ ጥቁር / ሰማያዊ' : 'Awesome Navy'}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1205,7 +1299,7 @@ export const ProductsPage: React.FC = () => {
               >
                 {PRESET_PRODUCT_IMAGES.map((img) => (
                   <option key={img.url} value={img.url}>
-                    {img.label}
+                    {isAm ? img.labelAm : img.labelEn}
                   </option>
                 ))}
               </select>

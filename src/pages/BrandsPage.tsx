@@ -8,8 +8,10 @@ import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
 
 export const BrandsPage: React.FC = () => {
-  const { language, brands, products, addBrand, updateBrand, deleteBrand } = useShopStore();
+  const { language, persistenceMode, brands, products, addBrand, updateBrand, deleteBrand } =
+    useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
   const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
   const [deletingBrand, setDeletingBrand] = useState<Brand | null>(null);
@@ -68,9 +70,17 @@ export const BrandsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${brands.length} ${t.common.totalCount} · ${t.demoRecordBadge}`}
+        meta={
+          persistenceMode === 'demo'
+            ? `${brands.length} ${t.common.totalCount} · ${t.demoRecordBadge}`
+            : `${brands.length} ${t.common.totalCount}`
+        }
         title={t.pages.brands}
-        subtitle="Manage smartphone manufacturers and accessory OEMs with warranty partner notes."
+        subtitle={
+          isAm
+            ? 'የስማርትፎን አምራቾችን እና የተጨማሪ ዕቃ ብራንዶችን ከዋስትና ማስታወሻ ጋር ያስተዳድሩ።'
+            : 'Manage smartphone manufacturers and accessory OEMs with warranty partner notes.'
+        }
         action={
           <button
             type="button"
@@ -92,7 +102,7 @@ export const BrandsPage: React.FC = () => {
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900">{brand.name}</h3>
                   <span className="font-mono text-xs text-slate-500 tabular-nums">
-                    {productCount} SKUs
+                    {productCount} {isAm ? 'ምርቶች' : 'SKUs'}
                   </span>
                 </div>
                 <div className="inline-flex items-center gap-1.5">
@@ -116,7 +126,9 @@ export const BrandsPage: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-slate-500">Origin: {brand.country}</p>
+              <p className="mt-2 text-xs text-slate-500">
+                {isAm ? 'ሀገር' : 'Origin'}: {brand.country}
+              </p>
               <p className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-700">
                 {brand.supportNote}
               </p>
@@ -135,7 +147,9 @@ export const BrandsPage: React.FC = () => {
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Brand Name</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'የብራንድ ስም' : 'Brand Name'}
+            </label>
             <input
               required
               type="text"
@@ -145,7 +159,9 @@ export const BrandsPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Country</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'ሀገር' : 'Country'}
+            </label>
             <input
               type="text"
               value={country}
@@ -154,7 +170,9 @@ export const BrandsPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Service / Warranty Note</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'የአገልግሎት / ዋስትና ማስታወሻ' : 'Service / Warranty Note'}
+            </label>
             <input
               type="text"
               value={supportNote}

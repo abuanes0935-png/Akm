@@ -15,6 +15,7 @@ export interface TranslationDictionary {
     catalog: string;
     operations: string;
     customersFinance: string;
+    workspace: string;
     administration: string;
   };
   pages: Record<PageId, string>;
@@ -193,6 +194,7 @@ export const translations: Record<Language, TranslationDictionary> = {
       catalog: 'Catalog & Stock',
       operations: 'Sales & Purchasing',
       customersFinance: 'Customers & Finance',
+      workspace: 'Calendar & Chat',
       administration: 'System & Access',
     },
     pages: {
@@ -212,6 +214,8 @@ export const translations: Record<Language, TranslationDictionary> = {
       expenses: 'Expenses',
       finance: 'Finance',
       reports: 'Reports',
+      calendar: 'Google Calendar',
+      chat: 'Google Chat',
       users: 'Users & Permissions',
       settings: 'Settings',
     },
@@ -397,6 +401,7 @@ export const translations: Record<Language, TranslationDictionary> = {
       catalog: 'ምርቶች እና ክምችት',
       operations: 'ሽያጭ እና ግዥ',
       customersFinance: 'ደንበኞች እና ፋይናንስ',
+      workspace: 'ካሌንደር እና ቻት',
       administration: 'ስርዓት እና ፍቃዶች',
     },
     pages: {
@@ -416,6 +421,8 @@ export const translations: Record<Language, TranslationDictionary> = {
       expenses: 'ወጪዎች',
       finance: 'ፋይናንስ',
       reports: 'ሪፖርቶች',
+      calendar: 'Google ካሌንደር',
+      chat: 'Google ቻት',
       users: 'ተጠቃሚዎች እና ፍቃዶች',
       settings: 'ቅንብሮች',
     },
@@ -568,17 +575,18 @@ export const translations: Record<Language, TranslationDictionary> = {
       close: 'ዝጋ',
     },
     ai: {
-      buttonLabel: 'AI አጋዥ',
-      title: 'የሱቅ AI አጋዥ',
-      subtitle: 'ስለ ሽያጭ፣ ክምችት፣ IMEI እና ብድር ፈጣን መልስ',
-      placeholder: 'በአማርኛ ወይም በእንግሊዝኛ ይጠይቁ...',
+      buttonLabel: 'ረዳት ቦት',
+      title: 'የሞባይል ሱቅ ረዳት',
+      subtitle: 'ስለ ሱቁ፣ ስልኮች፣ ተጨማሪ ዕቃዎች፣ ሽያጭ እና ዋስትና ፈጣን መረጃ',
+      placeholder: 'ጥያቄዎን በአማርኛ ይጻፉ...',
       send: 'ላክ',
-      thinking: 'የሱቁን መረጃ በመመርመር ላይ...',
+      thinking: 'የሱቁን መረጃ በመፈተሽ ላይ...',
       clear: 'አጽዳ',
       welcome:
-        'ሰላም! ስለ ዛሬው ሽያጭ፣ ትርፍ፣ አነስተኛ ክምችት፣ IMEI ስልኮች ወይም የደንበኛ ዕዳ መጠየቅ ይችላሉ።',
-      errorFallback: 'AI አጋዥን አሁን ማግኘት አልተቻለም።',
+        'ሰላም! እንኳን ወደ ሞባይል ሱቃችን በደህና መጡ። ስለ ስልኮች፣ ቻርጀር፣ ፓወርባንክ፣ ሽያጭ፣ ክምችት፣ IMEI ወይም የደንበኛ ብድር መጠየቅ ይችላሉ።',
+      errorFallback: 'ረዳቱን አሁን ማግኘት አልተቻለም። እባክዎ ትንሽ ቆይተው ይሞክሩ።',
       quickPrompts: [
+        'ስለ ሞባይል ሱቁ መረጃ ስጠኝ',
         'በየስልኩ ስም፣ ቻርጀር፣ ፓወርባንክ፣ ስክሪን፣ ፍላሽ፣ ባትሪ እና ያለቀ እቃ በስም ስንት እንደቀረ ንገረኝ',
         'የዛሬውን ሽያጭ እና ትርፍ አጠቃልል',
         'ያልተከፈለ የደንበኞች ዕዳ ስንት ነው?',
@@ -586,3 +594,194 @@ export const translations: Record<Language, TranslationDictionary> = {
     },
   },
 };
+
+export function getRoleLabel(role: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (role) {
+      case 'owner':
+        return 'ባለቤት';
+      case 'manager':
+        return 'ስራ አስኪያጅ';
+      case 'cashier':
+        return 'ገንዘብ ተቀባይ';
+      case 'inventory_clerk':
+        return 'የክምችት ሰራተኛ';
+      default:
+        return role.replace('_', ' ');
+    }
+  }
+  switch (role) {
+    case 'owner':
+      return 'Owner';
+    case 'manager':
+      return 'Manager';
+    case 'cashier':
+      return 'Cashier';
+    case 'inventory_clerk':
+      return 'Inventory Clerk';
+    default:
+      return role.replace('_', ' ');
+  }
+}
+
+export function getPaymentMethodLabel(method: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (method) {
+      case 'cash':
+        return 'ጥሬ ገንዘብ (ብር)';
+      case 'telebirr':
+        return 'ቴሌብር';
+      case 'cbe_transfer':
+        return 'የንግድ ባንክ (CBE) ዝውውር';
+      case 'credit':
+        return 'ብድር / በከፊል';
+      default:
+        return method.replace('_', ' ');
+    }
+  }
+  switch (method) {
+    case 'cash':
+      return 'Cash (ETB)';
+    case 'telebirr':
+      return 'Telebirr';
+    case 'cbe_transfer':
+      return 'CBE Bank Transfer';
+    case 'credit':
+      return 'Credit / Partial';
+    default:
+      return method.replace('_', ' ');
+  }
+}
+
+export function getDeviceConditionLabel(condition: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (condition) {
+      case 'brand_new':
+        return 'አዲስ (የታሸገ)';
+      case 'open_box':
+        return 'ሳጥን የተከፈተ';
+      case 'used':
+        return 'ያገለገለ';
+      default:
+        return condition.replace('_', ' ');
+    }
+  }
+  switch (condition) {
+    case 'brand_new':
+      return 'Brand New (Sealed)';
+    case 'open_box':
+      return 'Open Box';
+    case 'used':
+      return 'Pre-Owned / Used';
+    default:
+      return condition.replace('_', ' ');
+  }
+}
+
+export function getPurchaseStatusLabel(status: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (status) {
+      case 'paid':
+        return 'ተከፍሏል';
+      case 'partial':
+        return 'በከፊል የተከፈለ';
+      case 'unpaid':
+        return 'ያልተከፈለ (ዕዳ)';
+      default:
+        return status;
+    }
+  }
+  switch (status) {
+    case 'paid':
+      return 'Paid';
+    case 'partial':
+      return 'Partial';
+    case 'unpaid':
+      return 'Unpaid (Payable)';
+    default:
+      return status;
+  }
+}
+
+export function getExpenseCategoryLabel(category: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (category) {
+      case 'rent':
+        return 'ኪራይ';
+      case 'utilities':
+        return 'መብራት / ውሃ / ኢንተርኔት';
+      case 'salaries':
+        return 'ደመወዝ';
+      case 'marketing':
+        return 'ማስታወቂያ';
+      case 'logistics':
+        return 'ትራንስፖርት / ማጓጓዣ';
+      case 'other':
+        return 'ሌላ';
+      default:
+        return category;
+    }
+  }
+  switch (category) {
+    case 'rent':
+      return 'Rent';
+    case 'utilities':
+      return 'Utilities';
+    case 'salaries':
+      return 'Salaries';
+    case 'marketing':
+      return 'Marketing';
+    case 'logistics':
+      return 'Logistics';
+    case 'other':
+      return 'Other';
+    default:
+      return category;
+  }
+}
+
+export function getWarrantyStatusLabel(status: string, lang: Language): string {
+  if (lang === 'am') {
+    switch (status) {
+      case 'intake':
+        return 'ተቀብሏል';
+      case 'diagnosing':
+        return 'በምርመራ ላይ';
+      case 'supplier_rma':
+        return 'ወደ አቅራቢ ተልኳል';
+      case 'resolved':
+        return 'ተጠናቋል';
+      default:
+        return status.replace('_', ' ');
+    }
+  }
+  switch (status) {
+    case 'intake':
+      return 'Intake';
+    case 'diagnosing':
+      return 'Diagnosing';
+    case 'supplier_rma':
+      return 'Supplier RMA';
+    case 'resolved':
+      return 'Resolved';
+    default:
+      return status.replace('_', ' ');
+  }
+}
+
+export function getImeiStatusLabel(status: string, lang: Language): string {
+  const it = translations[lang].imei;
+  switch (status) {
+    case 'in_stock':
+      return it.statusInStock;
+    case 'sold':
+      return it.statusSold;
+    case 'reserved':
+      return it.statusReserved;
+    case 'warranty_return':
+      return it.statusWarranty;
+    default:
+      return status.replace('_', ' ');
+  }
+}
+

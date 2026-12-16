@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Bot, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { Bot, MessageCircle, RotateCcw, Send, X } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { translations } from '../../i18n/translations';
+import { formatETB, isSameDay } from '../../utils/formatters';
 
 interface ChatMessage {
   id: string;
@@ -9,9 +10,16 @@ interface ChatMessage {
   text: string;
 }
 
+interface QuickChip {
+  label: string;
+  query: string;
+}
+
 export const AiAssistantDrawer: React.FC = () => {
   const {
     language,
+    isAuthenticated,
+    persistenceMode,
     settings,
     branches,
     categories,
@@ -24,24 +32,27 @@ export const AiAssistantDrawer: React.FC = () => {
     warranties,
     getProductStock,
   } = useShopStore();
+  const isAm = language === 'am';
   const t = translations[language];
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+
+  const shopName = settings.shopName?.trim() || 'ab mobil.com';
 
   const shopContext = useMemo(() => {
     const todayDate = new Date().toISOString().slice(0, 10);
+    const today = new Date();
     const matchesBranch = (branchId: string) =>
       activeBranchId === 'all' || branchId === activeBranchId;
 
     const categoryById = new Map(categories.map((c) => [c.id, c]));
 
     const scopedSales = sales.filter((s) => matchesBranch(s.branchId));
-    const todaysSales = scopedSales.filter((s) => s.date.startsWith(todayDate));
+    const todaysSales = scopedSales.filter((s) => isSameDay(s.date, today));
     const todaysSalesTotal = todaysSales.reduce((sum, s) => sum + s.total, 0);
     const todaysProfit = todaysSales.reduce((sum, sale) => {
       const gross = sale.items.reduce(
@@ -62,7 +73,7 @@ export const AiAssistantDrawer: React.FC = () => {
       return {
         name: p.name,
         model: p.model !== '-' ? p.model : undefined,
-        category: cat ? `${cat.nameEn} (${cat.nameAm})` : 'Uncategorized',
+        category: cat ? `${cat.nameEn} (${cat.nameAm})` : isAm ? 'ምድብ የለውም' : 'Uncategorized',
         trackingType: p.trackingType,
         stock,
         lowStockThreshold: p.lowStockThreshold,
@@ -100,11 +111,14 @@ export const AiAssistantDrawer: React.FC = () => {
 
     const activeBranchName =
       activeBranchId === 'all'
-        ? 'All Branches'
+        ? isAm
+          ? 'ሁሉም ቅርንጫፎች'
+          : 'All Branches'
         : branches.find((b) => b.id === activeBranchId)?.name ?? activeBranchId;
 
     return {
-      shopName: settings.shopName,
+      shopName,
+      phone: settings.phone || '',
       activeBranch: activeBranchName,
       currency: 'ETB',
       todayDate,
@@ -133,11 +147,265 @@ export const AiAssistantDrawer: React.FC = () => {
     expenses,
     getProductStock,
     imeiUnits,
+    isAm,
     products,
     sales,
-    settings.shopName,
+    settings.phone,
+    shopName,
     warranties,
   ]);
+
+  const buildPublicMobileShopReply = (rawText: string): string => {
+    const q = rawText.trim().toLowerCase();
+
+    if (
+      q.includes('ስለ') ||
+      q.includes('ሱቅ') ||
+      q.includes('ሾፕ') ||
+      q.includes('አገልግሎት') ||
+      q.includes('about') ||
+      q.includes('shop') ||
+      q.includes('store') ||
+      q.includes('service')
+    ) {
+      return isAm
+        ? `${shopName} የስማርትፎን እና የተጨማሪ የሞባይል ዕቃዎች መሸጫ እና ማስተዳደሪያ ሲስተም ነው።\n\nዋና አገልግሎቶቻችን፦\n• አዲስ እና ያገለገሉ ስማርትፎኖች (በ15-አሃዝ IMEI እና ባለሁለት ሲም ክትትል)\n• ኦሪጂናል ቻርጀር፣ ፓወርባንክ፣ ስክሪን መከላከያ፣ ፍላሽ፣ ሚሞሪ እና የስልክ ባትሪዎች\n• ፈጣን የሽያጭ መስኮት (POS)፣ ደረሰኝ እና የብድር/ክፍያ ክትትል\n• የዋስትና እና የጥገና ጥያቄ አስተዳደር`
+        : `${shopName} is a mobile phone and electronics retail shop and management platform.\n\nWhat we offer:\n• Brand-new and pre-owned smartphones (tracked with 15-digit single & dual-SIM IMEI)\n• Chargers, powerbanks, screens & tempered glass, flash drives, and phone batteries\n• Fast POS checkout, receipts, and customer credit tracking\n• Warranty verification and service intake tracking`;
+    }
+
+    if (
+      q.includes('ምርት') ||
+      q.includes('ስልክ') ||
+      q.includes('ቻርጀር') ||
+      q.includes('ፓወርባንክ') ||
+      q.includes('ስክሪን') ||
+      q.includes('ባትሪ') ||
+      q.includes('ፍላሽ') ||
+      q.includes('ዕቃ') ||
+      q.includes('product') ||
+      q.includes('phone') ||
+      q.includes('charger') ||
+      q.includes('accessory') ||
+      q.includes('accessories')
+    ) {
+      return isAm
+        ? `በ${shopName} የሚገኙ ዋና ዋና ምርቶች፦\n• ስማርትፎኖች (Samsung፣ Apple፣ Xiaomi፣ Tecno እና ሌሎችም)\n• ፈጣን ቻርጀሮች እና የUSB ገመዶች\n• ፓወርባንኮች\n• ስክሪኖች እና የመስታወት መከላከያዎች\n• ፍላሽ ድራይቮች እና ሚሞሪ ካርዶች\n• የስልክ ባትሪዎች እና ኢርባድስ\n\nየቀረውን ቀጥታ ብዛት እና ዋጋ ለማየት እባክዎ በGoogle ይግቡ።`
+        : `Main product categories at ${shopName}:\n• Smartphones (Samsung, Apple, Xiaomi, Tecno, and more)\n• Fast chargers and USB cables\n• Powerbanks\n• Replacement screens and tempered glass\n• Flash drives and memory cards\n• Phone batteries and wireless earbuds\n\nSign in with Google to inspect live stock counts and pricing.`;
+    }
+
+    if (
+      q.includes('ዋስትና') ||
+      q.includes('imei') ||
+      q.includes('ጥገና') ||
+      q.includes('warranty') ||
+      q.includes('repair')
+    ) {
+      return isAm
+        ? `እያንዳንዱ ስማርትፎን በ15-አሃዝ IMEI ቁጥሩ ተመዝግቦ ይሸጣል፤ የተደጋገመ IMEI አይፈቀድም። ስለ ዋስትና ጊዜ ወይም የጥገና ጥያቄ ለማረጋገጥ ወደ ሲስተሙ ገብተው "ዋስትና" እና "IMEI አስተዳደር" ክፍሎችን ይጠቀሙ።`
+        : `Every smartphone is tracked individually with its 15-digit IMEI (duplicate IMEIs are blocked automatically). Sign in to check warranty expiry or log a claim under Warranty and IMEI Management.`;
+    }
+
+    if (
+      q.includes('መግቢያ') ||
+      q.includes('ሰራተኛ') ||
+      q.includes('ግብዣ') ||
+      q.includes('ምዝገባ') ||
+      q.includes('login') ||
+      q.includes('sign in') ||
+      q.includes('staff') ||
+      q.includes('invite') ||
+      q.includes('register')
+    ) {
+      return isAm
+        ? `የሱቅ ባለቤት ከሆኑ "በ Google ይግቡ" የሚለውን ተጭነው መረጃዎን በቋሚነት ማስቀመጥ ይችላሉ። ሰራተኛ ከሆኑ ባለቤቱ የላከልዎትን የግብዣ ሊንክ ከፍተው በተጋበዙበት Google ኢሜይል ይግቡ። ስርዓቱን ለመሞከር ብቻ ከፈለጉ "ጊዜያዊ ሙከራ" የሚለውን መጠቀም ይችላሉ።`
+        : `Shop owners can click "Sign in with Google" to save store records permanently. Staff members should open the invitation link shared by their owner and sign in using the exact invited Google email. You can also try the temporary local demo preview below.`;
+    }
+
+    if (
+      q.includes('ስልክ ቁጥር') ||
+      q.includes('አድራሻ') ||
+      q.includes('ቅርንጫፍ') ||
+      q.includes('contact') ||
+      q.includes('address') ||
+      q.includes('location') ||
+      q.includes('branch')
+    ) {
+      return isAm
+        ? `ለተጨማሪ መረጃ የ${shopName}ን ዋና ቅርንጫፍ ወይም የሱቁን አስተዳዳሪ በቀጥታ ያነጋግሩ። የሱቁን ስልክ ቁጥር እና ቅርንጫፎች ባለቤቱ ከገባ በኋላ በ"ቅንብሮች" ገጽ ማስተካከል ይችላል።`
+        : `For inquiries, please contact the ${shopName} main branch or shop administrator directly. Once signed in, the shop owner can update phone numbers and branch locations under Settings.`;
+    }
+
+    return isAm
+      ? `ሰላም! እንኳን ወደ ${shopName} ሞባይል ሱቅ በደህና መጡ። ስለ ሱቁ አገልግሎቶች፣ ስልኮች እና ተጨማሪ ዕቃዎች፣ IMEI/ዋስትና ወይም የሰራተኛ መግቢያ መጠየቅ ይችላሉ። ከታች ያሉትን ፈጣን ቁልፎች ይጫኑ።`
+      : `Hello! Welcome to ${shopName} mobile shop. Ask me about our shop services, smartphones & accessories, IMEI/warranty, or how to sign in as an owner or staff member using the quick buttons below.`;
+  };
+
+  const buildLocalLiveReply = (rawText: string): string => {
+    const q = rawText.trim().toLowerCase();
+
+    if (
+      q.includes('ስለ') ||
+      q.includes('ሱቅ') ||
+      q.includes('ሾፕ') ||
+      q.includes('about') ||
+      q.includes('shop') ||
+      q.includes('contact') ||
+      q.includes('አድራሻ') ||
+      q.includes('ቅርንጫፍ') ||
+      q.includes('branch')
+    ) {
+      const branchList =
+        branches.length > 0
+          ? branches.map((b) => `• ${b.name}${b.city ? ` (${b.city})` : ''}`).join('\n')
+          : isAm
+          ? '• ገና ቅርንጫፍ አልተመዘገበም'
+          : '• No branches configured yet';
+      const phoneLine =
+        settings.phone && persistenceMode !== 'demo'
+          ? isAm
+            ? `\nስልክ፦ ${settings.phone}`
+            : `\nPhone: ${settings.phone}`
+          : '';
+      return isAm
+        ? `${shopName} — የሞባይል እና ኤሌክትሮኒክስ ሱቅ${phoneLine}\n\nቅርንጫፎች፦\n${branchList}\n\nጠቅላላ የተመዘገቡ ምርቶች፦ ${shopContext.totalProducts}\nክምችት ውስጥ ያሉ ስልኮች (IMEI)፦ ${shopContext.inStockPhonesImeiCount}\nክፍት የዋስትና ጥያቄዎች፦ ${shopContext.openWarrantyClaims}`
+        : `${shopName} — Mobile Phone & Electronics Shop${phoneLine}\n\nBranches:\n${branchList}\n\nTotal registered products: ${shopContext.totalProducts}\nIn-stock smartphones (IMEI): ${shopContext.inStockPhonesImeiCount}\nOpen warranty claims: ${shopContext.openWarrantyClaims}`;
+    }
+
+    if (
+      q.includes('ያለቀ') ||
+      q.includes('ክምችት') ||
+      q.includes('ስንት') ||
+      q.includes('ቀር') ||
+      q.includes('እቃ') ||
+      q.includes('ዕቃ') ||
+      q.includes('ስልክ') ||
+      q.includes('ቻርጀር') ||
+      q.includes('ፓወርባንክ') ||
+      q.includes('ስክሪን') ||
+      q.includes('ፍላሽ') ||
+      q.includes('ባትሪ') ||
+      q.includes('yaleqe') ||
+      q.includes('eqa') ||
+      q.includes('stock') ||
+      q.includes('charger') ||
+      q.includes('powerbank') ||
+      q.includes('screen') ||
+      q.includes('flash') ||
+      q.includes('battery') ||
+      q.includes('phone')
+    ) {
+      if (shopContext.allInventoryItems.length === 0) {
+        return isAm
+          ? 'በዚህ ቅርንጫፍ ገና ምንም ምርት አልተመዘገበም። በ"ምርቶች" ገጽ ስልኮችን እና ተጨማሪ ዕቃዎችን ይመዝግቡ።'
+          : 'No products are registered yet in this branch. Add smartphones and accessories on the Products page.';
+      }
+      const outLines =
+        shopContext.outOfStockItems.length > 0
+          ? shopContext.outOfStockItems
+              .map((i) => (isAm ? `• ${i.name} — 0 (አልቋል)` : `• ${i.name} — 0 (Out of stock)`))
+              .join('\n')
+          : isAm
+          ? '• የለም'
+          : '• None';
+      const lowLines =
+        shopContext.lowStockItems.length > 0
+          ? shopContext.lowStockItems
+              .map((i) => (isAm ? `• ${i.name} — ${i.stock} ፍሬ ቀርቷል` : `• ${i.name} — ${i.stock} left`))
+              .join('\n')
+          : isAm
+          ? '• የለም'
+          : '• None';
+      const allLines = shopContext.allInventoryItems
+        .slice(0, 25)
+        .map((i) => (isAm ? `• ${i.name} — ${i.stock} ፍሬ` : `• ${i.name} — ${i.stock} left`))
+        .join('\n');
+      return isAm
+        ? `ያለቁ ዕቃዎች (0)፦\n${outLines}\n\nአነስተኛ ክምችት ያላቸው፦\n${lowLines}\n\nየተመዘገቡ ምርቶች ቀሪ ብዛት (${shopContext.activeBranch})፦\n${allLines}`
+        : `Out of stock (0):\n${outLines}\n\nLow stock:\n${lowLines}\n\nRemaining stock (${shopContext.activeBranch}):\n${allLines}`;
+    }
+
+    if (
+      q.includes('ሽያጭ') ||
+      q.includes('ትርፍ') ||
+      q.includes('ዛሬ') ||
+      q.includes('ገቢ') ||
+      q.includes('ወጪ') ||
+      q.includes('sale') ||
+      q.includes('profit') ||
+      q.includes('today') ||
+      q.includes('revenue') ||
+      q.includes('expense')
+    ) {
+      return isAm
+        ? `የዛሬ ሽያጭ ማጠቃለያ (${shopContext.activeBranch})፦\n• የዛሬ ሽያጭ ብዛት፦ ${shopContext.todaysSalesCount}\n• የዛሬ ጠቅላላ ሽያጭ፦ ${formatETB(shopContext.todaysSalesTotalEtb, 'am')}\n• የዛሬ ትርፍ፦ ${formatETB(shopContext.todaysProfitEtb, 'am')}\n• ጠቅላላ የተመዘገበ ሽያጭ፦ ${formatETB(shopContext.totalSalesEtb, 'am')}\n• ጠቅላላ ወጪዎች፦ ${formatETB(shopContext.totalExpensesEtb, 'am')}`
+        : `Today's sales summary (${shopContext.activeBranch}):\n• Sales count today: ${shopContext.todaysSalesCount}\n• Today's revenue: ${formatETB(shopContext.todaysSalesTotalEtb, 'en')}\n• Today's profit: ${formatETB(shopContext.todaysProfitEtb, 'en')}\n• All-time sales: ${formatETB(shopContext.totalSalesEtb, 'en')}\n• Total expenses: ${formatETB(shopContext.totalExpensesEtb, 'en')}`;
+    }
+
+    if (
+      q.includes('ብድር') ||
+      q.includes('ዕዳ') ||
+      q.includes('እዳ') ||
+      q.includes('ደንበኛ') ||
+      q.includes('credit') ||
+      q.includes('debt') ||
+      q.includes('owe') ||
+      q.includes('customer')
+    ) {
+      const debtorLines =
+        shopContext.topDebtors.length > 0
+          ? shopContext.topDebtors
+              .map((d) => `• ${d.name} — ${formatETB(d.debtEtb, language)}`)
+              .join('\n')
+          : isAm
+          ? '• ያልተከፈለ ዕዳ የለም'
+          : '• No unpaid balances';
+      return isAm
+        ? `ጠቅላላ ያልተከፈለ የደንበኞች ዕዳ፦ ${formatETB(shopContext.totalCustomerDebtEtb, 'am')}\n\nቀሪ ዕዳ ያለባቸው ደንበኞች፦\n${debtorLines}`
+        : `Total outstanding customer debt: ${formatETB(shopContext.totalCustomerDebtEtb, 'en')}\n\nTop balances:\n${debtorLines}`;
+    }
+
+    return buildPublicMobileShopReply(rawText);
+  };
+
+  const quickChips: QuickChip[] = isAuthenticated
+    ? isAm
+      ? [
+          { label: 'ስለ ሱቁ', query: 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' },
+          {
+            label: 'ያለቀ እና ቀሪ እቃ',
+            query: 'በየስልኩ ስም፣ ቻርጀር፣ ፓወርባንክ፣ ስክሪን፣ ፍላሽ፣ ባትሪ እና ያለቀ እቃ በስም ስንት እንደቀረ ንገረኝ',
+          },
+          { label: 'የዛሬ ሽያጭ', query: 'የዛሬውን ሽያጭ እና ትርፍ አጠቃልል' },
+          { label: 'የደንበኛ ብድር', query: 'ያልተከፈለ የደንበኞች ዕዳ ስንት ነው?' },
+        ]
+      : [
+          { label: 'About Shop', query: 'Tell me about this mobile shop' },
+          {
+            label: 'Stock & Low Items',
+            query: 'List out-of-stock & remaining stock by phone name, charger, powerbank, screen, flash & battery',
+          },
+          { label: "Today's Sales", query: "Summarize today's sales & profit" },
+          { label: 'Customer Credit', query: 'Total customer credit owed' },
+        ]
+    : isAm
+    ? [
+        { label: 'ስለ ሞባይል ሱቁ', query: 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' },
+        { label: 'ምርቶች እና ዕቃዎች', query: 'ምን አይነት ስልክ እና ተጨማሪ ዕቃዎች አሉ?' },
+        { label: 'IMEI እና ዋስትና', query: 'ስለ IMEI እና ዋስትና ንገረኝ' },
+        { label: 'አገባብ / ሰራተኛ', query: 'እንዴት መግባት እችላለሁ?' },
+      ]
+    : [
+        { label: 'About Shop', query: 'Tell me about this mobile shop' },
+        { label: 'Products', query: 'What phones and accessories do you sell?' },
+        { label: 'IMEI & Warranty', query: 'How does IMEI tracking and warranty work?' },
+        { label: 'Sign In / Staff', query: 'How do owners and staff sign in?' },
+      ];
+
+  const scrollToBottom = () => {
+    window.setTimeout(() => {
+      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+  };
 
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
@@ -156,13 +424,40 @@ export const AiAssistantDrawer: React.FC = () => {
 
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
-    setErrorMsg(null);
+    scrollToBottom();
+
+    // Before login, answer immediately with public mobile shop info without sending private data
+    if (!isAuthenticated) {
+      const reply = buildPublicMobileShopReply(trimmed);
+      window.setTimeout(() => {
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: reply },
+        ]);
+        scrollToBottom();
+      }, 150);
+      return;
+    }
+
+    // For simple "about shop" queries, reply immediately from live shop settings
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === 'ስለ ሞባይል ሱቁ መረጃ ስጠኝ' ||
+      lower === 'tell me about this mobile shop' ||
+      lower === 'ስለ ሱቁ'
+    ) {
+      const reply = buildLocalLiveReply(trimmed);
+      window.setTimeout(() => {
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: reply },
+        ]);
+        scrollToBottom();
+      }, 150);
+      return;
+    }
+
     setIsLoading(true);
-
-    window.setTimeout(() => {
-      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
-
     try {
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
@@ -180,24 +475,22 @@ export const AiAssistantDrawer: React.FC = () => {
         error?: string;
       };
 
-      if (!response.ok || !data.reply) {
-        setErrorMsg(data.error || t.ai.errorFallback);
-        return;
-      }
+      const replyText =
+        response.ok && data.reply ? data.reply : buildLocalLiveReply(trimmed);
 
-      const assistantMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        text: data.reply,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: 'assistant', text: replyText },
+      ]);
     } catch {
-      setErrorMsg(t.ai.errorFallback);
+      const fallbackReply = buildLocalLiveReply(trimmed);
+      setMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: 'assistant', text: fallbackReply },
+      ]);
     } finally {
       setIsLoading(false);
-      window.setTimeout(() => {
-        listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 60);
+      scrollToBottom();
     }
   };
 
@@ -212,142 +505,137 @@ export const AiAssistantDrawer: React.FC = () => {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed right-5 bottom-5 z-40 inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-slate-800"
+          className={`fixed z-40 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-700 bg-[#0F172A] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-blue-700 sm:px-4 ${
+            isAuthenticated
+              ? 'right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-5 lg:bottom-5'
+              : 'right-4 bottom-4'
+          }`}
         >
-          <Sparkles className="h-4 w-4 text-blue-400" />
+          <MessageCircle className="h-4 w-4 text-blue-300" />
           <span>{t.ai.buttonLabel}</span>
         </button>
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            className="fixed inset-0 bg-slate-950/40"
-            onClick={() => setOpen(false)}
-            aria-hidden="true"
-          />
-
-          <aside
-            aria-label={t.ai.title}
-            className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0F172A] px-5 py-4 text-white">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600">
-                  <Bot className="h-5 w-5 text-white" />
-                </div>
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-white">{t.ai.title}</h2>
-                  <p className="text-[11px] text-slate-300">{t.ai.subtitle}</p>
-                </div>
+        <aside
+          aria-label={t.ai.title}
+          className={`fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl ${
+            isAuthenticated
+              ? 'inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] h-[min(500px,68dvh)] sm:inset-x-auto sm:right-4 sm:w-[360px] lg:bottom-5 lg:h-[520px] lg:max-h-[calc(100dvh-2rem)]'
+              : 'inset-x-3 bottom-3 h-[min(500px,78dvh)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px]'
+          }`}
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between bg-[#0F172A] px-4 py-3.5 text-white">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600">
+                <Bot className="h-4 w-4 text-white" />
               </div>
-              <div className="flex items-center gap-1">
-                {messages.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMessages([]);
-                      setErrorMsg(null);
-                    }}
-                    title={t.ai.clear}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </button>
-                )}
+              <div className="min-w-0">
+                <h2 className="truncate font-display text-sm font-semibold text-white">
+                  {t.ai.title}
+                </h2>
+                <p className="truncate text-[11px] text-slate-300">{shopName}</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {messages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
-                  aria-label="Close AI Assistant"
+                  onClick={() => setMessages([])}
+                  title={t.ai.clear}
+                  aria-label={t.ai.clear}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
                 >
-                  <X className="h-4 w-4" />
+                  <RotateCcw className="h-4 w-4" />
                 </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label={isAm ? 'ረዳቱን ዝጋ' : 'Close assistant'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Messages */}
+          <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-3.5">
+            <div className="flex justify-start">
+              <div className="max-w-[88%] whitespace-pre-line rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800">
+                {t.ai.welcome}
               </div>
             </div>
 
-            {/* Messages */}
-            <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/60 p-4">
-              {messages.length === 0 && (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-700">
-                    {t.ai.welcome}
-                  </div>
-                  <div className="space-y-2">
-                    {t.ai.quickPrompts.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => void sendMessage(prompt)}
-                        className="block w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                      msg.role === 'user'
-                        ? 'bg-blue-600 text-white'
-                        : 'border border-slate-200 bg-white text-slate-800'
-                    }`}
-                  >
-                    {msg.text}
-                  </div>
-                </div>
-              ))}
-
-              {isLoading && (
-                <div className="flex justify-start">
-                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-500">
-                    {t.ai.thinking}
-                  </div>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-                  {errorMsg}
-                </div>
-              )}
-
-              <div ref={listEndRef} />
-            </div>
-
-            {/* Composer */}
-            <form
-              onSubmit={handleSubmit}
-              className="flex items-center gap-2 border-t border-slate-200 bg-white p-3"
-            >
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={t.ai.placeholder}
-                disabled={isLoading}
-                className="min-h-[42px] flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isLoading || !input.trim()}
-                aria-label={t.ai.send}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            {messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
-                <Send className="h-3.5 w-3.5" />
-                <span>{t.ai.send}</span>
+                <div
+                  className={`max-w-[88%] whitespace-pre-line rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    msg.role === 'user'
+                      ? 'bg-blue-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-800'
+                  }`}
+                >
+                  {msg.text}
+                </div>
+              </div>
+            ))}
+
+            {isLoading && (
+              <div className="flex justify-start">
+                <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-500">
+                  {t.ai.thinking}
+                </div>
+              </div>
+            )}
+
+            <div ref={listEndRef} />
+          </div>
+
+          {/* Quick Reply Chips */}
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-200 bg-white px-3 py-2.5">
+            {quickChips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                disabled={isLoading}
+                onClick={() => void sendMessage(chip.query)}
+                className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+              >
+                {chip.label}
               </button>
-            </form>
-          </aside>
-        </div>
+            ))}
+          </div>
+
+          {/* Composer */}
+          <form
+            onSubmit={handleSubmit}
+            className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5"
+          >
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={t.ai.placeholder}
+              disabled={isLoading}
+              className="min-h-[38px] flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={isLoading || !input.trim()}
+              aria-label={t.ai.send}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{t.ai.send}</span>
+            </button>
+          </form>
+        </aside>
       )}
     </>
   );

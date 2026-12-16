@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Minus, Plus, Search, ShoppingCart, Smartphone, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
-import { translations } from '../i18n/translations';
+import { getDeviceConditionLabel, getPaymentMethodLabel, translations } from '../i18n/translations';
 import type { ImeiUnit, PaymentMethod, Product, SaleItem } from '../types/shop';
 import { formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -12,6 +12,7 @@ export const PosSalesPage: React.FC = () => {
   const {
     language,
     persistenceMode,
+    settings,
     products,
     imeiUnits,
     customers,
@@ -23,6 +24,7 @@ export const PosSalesPage: React.FC = () => {
 
   const t = translations[language];
   const pt = t.pos;
+  const isAm = language === 'am';
 
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<SaleItem[]>([]);
@@ -34,6 +36,7 @@ export const PosSalesPage: React.FC = () => {
   const [saleNotice, setSaleNotice] = useState<string | null>(null);
   const [saleError, setSaleError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const cartRef = useRef<HTMLDivElement | null>(null);
 
   const visibleProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -55,7 +58,11 @@ export const PosSalesPage: React.FC = () => {
 
   const availableImeisForProduct = (productId: string): ImeiUnit[] => {
     return imeiUnits.filter(
-      (u) => u.productId === productId && u.status === 'in_stock' && !cartImeiIds.has(u.id)
+      (u) =>
+        u.productId === productId &&
+        u.status === 'in_stock' &&
+        (activeBranchId === 'all' || u.branchId === activeBranchId) &&
+        !cartImeiIds.has(u.id)
     );
   };
 
@@ -63,7 +70,11 @@ export const PosSalesPage: React.FC = () => {
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
     [cart]
   );
-  const discountNum = Math.max(0, Number(discount) || 0);
+  const totalCartItems = useMemo(
+    () => cart.reduce((sum, item) => sum + item.quantity, 0),
+    [cart]
+  );
+  const discountNum = Math.min(subtotal, Math.max(0, Number(discount) || 0));
   const total = Math.max(0, subtotal - discountNum);
   const effectivePaid =
     paymentMethod === 'credit'
@@ -74,7 +85,7 @@ export const PosSalesPage: React.FC = () => {
     const stock = getProductStock(product.id);
     const existing = cart.find((c) => c.productId === product.id);
     const currentQty = existing ? existing.quantity : 0;
-    if (currentQty >= stock) return;
+    if (!settings.allowNegativeAccessoryStock && currentQty >= stock) return;
 
     if (existing) {
       setCart((prev) =>
@@ -119,6 +130,19 @@ export const PosSalesPage: React.FC = () => {
     setCart((prev) => prev.filter((_, idx) => idx !== index));
   };
 
+  const handleUpdateAccessoryQty = (index: number, delta: number) => {
+    setCart((prev) => {
+      const target = prev[index];
+      if (!target || target.trackingType !== 'quantity') return prev;
+      const nextQty = target.quantity + delta;
+      if (nextQty <= 0) return prev.filter((_, idx) => idx !== index);
+      if (!settings.allowNegativeAccessoryStock && nextQty > getProductStock(target.productId)) {
+        return prev;
+      }
+      return prev.map((item, idx) => (idx === index ? { ...item, quantity: nextQty } : item));
+    });
+  };
+
   const handleCheckout = async () => {
     if (isSubmitting || cart.length === 0) return;
     setSaleError(null);
@@ -136,7 +160,7 @@ export const PosSalesPage: React.FC = () => {
       });
 
       if (!res.ok) {
-        setSaleError(res.error ?? 'Could not complete sale.');
+        setSaleError(res.error ?? (isAm ? 'ሽያጩን ማጠናቀቅ አልተቻለም።' : 'Could not complete sale.'));
         return;
       }
 
@@ -146,7 +170,7 @@ export const PosSalesPage: React.FC = () => {
       setCustomerId('');
       setSaleNotice(`${res.sale?.invoiceNumber}: ${pt.saleCompleted}`);
     } catch (err) {
-      setSaleError(err instanceof Error ? err.message : 'Could not complete sale.');
+      setSaleError(err instanceof Error ? err.message : (isAm ? 'ሽያጩን ማጠናቀቅ አልተቻለም።' : 'Could not complete sale.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -155,7 +179,7 @@ export const PosSalesPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={persistenceMode === 'demo' ? `${t.demoRecordBadge} · ETB` : 'ETB'}
+        meta={persistenceMode === 'demo' ? `${t.demoRecordBadge} · ${isAm ? 'ብር' : 'ETB'}` : (isAm ? 'ብር' : 'ETB')}
         title={pt.title}
         subtitle={pt.subtitle}
       />
@@ -167,7 +191,30 @@ export const PosSalesPage: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {cart.length > 0 && (
+        <div className="sticky top-[4.25rem] z-20 flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-[#0F172A] px-3.5 py-2.5 text-white shadow-md lg:hidden">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ShoppingCart className="h-4 w-4 shrink-0 text-blue-400" />
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-300">
+                {totalCartItems} {isAm ? 'ዕቃዎች' : totalCartItems === 1 ? 'item' : 'items'}
+              </p>
+              <p className="truncate font-mono text-sm font-semibold tabular-nums">
+                {formatETB(total, language)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => cartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="min-h-[38px] shrink-0 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            {isAm ? 'ወደ ክፍያ' : 'Checkout'}
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12">
         {/* Left: Product Grid */}
         <div className="space-y-4 lg:col-span-7">
           <div className="relative">
@@ -181,67 +228,84 @@ export const PosSalesPage: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {visibleProducts.map((product) => {
-              const availableCount =
-                product.trackingType === 'imei'
-                  ? availableImeisForProduct(product.id).length
-                  : getProductStock(product.id) -
-                    (cart.find((c) => c.productId === product.id)?.quantity ?? 0);
+          {visibleProducts.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-xs text-slate-500">
+              {t.products.noProductsFound}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {visibleProducts.map((product) => {
+                const availableCount =
+                  product.trackingType === 'imei'
+                    ? availableImeisForProduct(product.id).length
+                    : getProductStock(product.id) -
+                      (cart.find((c) => c.productId === product.id)?.quantity ?? 0);
+                const isDisabled =
+                  product.trackingType === 'imei'
+                    ? availableCount <= 0
+                    : !settings.allowNegativeAccessoryStock && availableCount <= 0;
 
-              return (
-                <div
-                  key={product.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <ProductImage src={product.imageUrl} alt={product.name} className="h-12 w-12" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-900">{product.name}</p>
-                      <p className="font-mono text-[11px] text-slate-500">
-                        {product.sku} · {product.trackingType === 'imei' ? 'IMEI' : 'Qty'}
-                      </p>
-                      <p className="mt-1 font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatETB(product.sellingPrice, language)}
-                      </p>
+                return (
+                  <div
+                    key={product.id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <ProductImage src={product.imageUrl} alt={product.name} className="h-12 w-12" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900">{product.name}</p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {product.sku} · {product.trackingType === 'imei' ? 'IMEI' : (isAm ? 'ብዛት' : 'Qty')}
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatETB(product.sellingPrice, language)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <span className="font-mono text-xs text-slate-500 tabular-nums">
+                        {availableCount > 0
+                          ? (isAm ? `${availableCount} ይገኛል` : `${availableCount} available`)
+                          : product.trackingType === 'quantity' && settings.allowNegativeAccessoryStock
+                          ? (isAm ? `0 (${availableCount})` : `0 (${availableCount})`)
+                          : pt.outOfStock}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() =>
+                          product.trackingType === 'imei'
+                            ? setImeiPickerProduct(product)
+                            : handleAddAccessory(product)
+                        }
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                      >
+                        {product.trackingType === 'imei' ? (
+                          <>
+                            <Smartphone className="h-3.5 w-3.5" />
+                            {pt.selectImeiPrompt}
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-3.5 w-3.5" />
+                            {pt.addToCart}
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-                    <span className="font-mono text-xs text-slate-500 tabular-nums">
-                      {availableCount > 0 ? `${availableCount} available` : pt.outOfStock}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={availableCount <= 0}
-                      onClick={() =>
-                        product.trackingType === 'imei'
-                          ? setImeiPickerProduct(product)
-                          : handleAddAccessory(product)
-                      }
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                    >
-                      {product.trackingType === 'imei' ? (
-                        <>
-                          <Smartphone className="h-3.5 w-3.5" />
-                          {pt.selectImeiPrompt}
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-3.5 w-3.5" />
-                          {pt.addToCart}
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right: Receipt & Checkout */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5 lg:self-start">
+        <div
+          ref={cartRef}
+          className="scroll-mt-32 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5 lg:self-start"
+        >
           <h2 className="font-display text-base font-semibold text-slate-900">{pt.cartTitle}</h2>
 
           {cart.length === 0 ? (
@@ -249,31 +313,54 @@ export const PosSalesPage: React.FC = () => {
           ) : (
             <div className="mt-4 divide-y divide-slate-100">
               {cart.map((item, idx) => (
-                <div key={`${item.productId}-${item.imeiUnitId ?? idx}`} className="flex items-start justify-between gap-3 py-3">
-                  <div className="min-w-0">
+                <div key={`${item.productId}-${item.imeiUnitId ?? idx}`} className="flex items-start justify-between gap-2.5 py-3">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-slate-900">{item.productName}</p>
                     {item.imei1 ? (
                       <p className="font-mono text-[11px] text-slate-500">
                         IMEI 1: {item.imei1}
-                        {item.imei2 ? ` / SIM 2: ${item.imei2}` : ''}
+                        {item.imei2 ? ` / ${isAm ? 'ሲም 2' : 'SIM 2'}: ${item.imei2}` : ''}
                       </p>
                     ) : (
-                      <p className="font-mono text-xs text-slate-500">
-                        {item.quantity} × {formatETB(item.unitPrice, language)}
-                      </p>
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAccessoryQty(idx, -1)}
+                            aria-label={isAm ? 'ብዛት ቀንስ' : 'Decrease quantity'}
+                            className="flex h-8 w-8 items-center justify-center text-slate-600 hover:bg-slate-200/70"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="min-w-[1.75rem] text-center font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAccessoryQty(idx, 1)}
+                            aria-label={isAm ? 'ብዛት ጨምር' : 'Increase quantity'}
+                            className="flex h-8 w-8 items-center justify-center text-slate-600 hover:bg-slate-200/70"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          × {formatETB(item.unitPrice, language)}
+                        </span>
+                      </div>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
                       {formatETB(item.unitPrice * item.quantity, language)}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleRemoveCartItem(idx)}
-                      aria-label="Remove line item"
-                      className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-700"
+                      aria-label={isAm ? 'ዕቃ አስወግድ' : 'Remove line item'}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -310,10 +397,10 @@ export const PosSalesPage: React.FC = () => {
                   onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                   className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="cash">Cash (ETB)</option>
-                  <option value="telebirr">Telebirr</option>
-                  <option value="cbe_transfer">CBE Bank Transfer</option>
-                  <option value="credit">Credit / Partial</option>
+                  <option value="cash">{getPaymentMethodLabel('cash', language)}</option>
+                  <option value="telebirr">{getPaymentMethodLabel('telebirr', language)}</option>
+                  <option value="cbe_transfer">{getPaymentMethodLabel('cbe_transfer', language)}</option>
+                  <option value="credit">{getPaymentMethodLabel('credit', language)}</option>
                 </select>
               </div>
               <div>
@@ -356,7 +443,7 @@ export const PosSalesPage: React.FC = () => {
               </div>
               {paymentMethod === 'credit' && (
                 <div className="flex justify-between text-amber-700">
-                  <span>Added to Customer Debt</span>
+                  <span>{isAm ? 'ወደ ደንበኛ ዕዳ የሚጨመር' : 'Added to Customer Debt'}</span>
                   <span className="font-mono font-medium tabular-nums">
                     {formatETB(Math.max(0, total - effectivePaid), language)}
                   </span>
@@ -387,7 +474,11 @@ export const PosSalesPage: React.FC = () => {
         open={Boolean(imeiPickerProduct)}
         onClose={() => setImeiPickerProduct(null)}
         title={imeiPickerProduct?.name ?? pt.selectImeiPrompt}
-        subtitle="Select an in-stock IMEI unit to bind to this sale."
+        subtitle={
+          isAm
+            ? 'ከዚህ ሽያጭ ጋር ለማያያዝ በክምችት ውስጥ ያለ IMEI ይምረጡ።'
+            : 'Select an in-stock IMEI unit to bind to this sale.'
+        }
       >
         {imeiPickerProduct && (
           <div className="divide-y divide-slate-100">
@@ -396,7 +487,7 @@ export const PosSalesPage: React.FC = () => {
                 <div>
                   <p className="font-mono text-sm font-semibold text-slate-900">IMEI 1: {unit.imei1}</p>
                   <p className="font-mono text-xs text-slate-500">
-                    {unit.imei2 ? `IMEI 2: ${unit.imei2}` : 'Single-SIM'} · {unit.condition.replace('_', ' ')}
+                    {unit.imei2 ? `IMEI 2: ${unit.imei2}` : (isAm ? 'ነጠላ ሲም' : 'Single-SIM')} · {getDeviceConditionLabel(unit.condition, language)}
                   </p>
                 </div>
                 <button
@@ -404,7 +495,7 @@ export const PosSalesPage: React.FC = () => {
                   onClick={() => handlePickImei(imeiPickerProduct, unit)}
                   className="min-h-[36px] rounded-lg bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700"
                 >
-                  Select Unit
+                  {isAm ? 'ምረጥ' : 'Select Unit'}
                 </button>
               </div>
             ))}

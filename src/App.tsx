@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShopStoreProvider, useShopStore } from './context/ShopStoreContext';
 import { AppLayout } from './components/layout/AppLayout';
+import { AiAssistantDrawer } from './components/ai/AiAssistantDrawer';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -18,6 +19,8 @@ import { WarrantyPage } from './pages/WarrantyPage';
 import { ExpensesPage } from './pages/ExpensesPage';
 import { FinancePage } from './pages/FinancePage';
 import { ReportsPage } from './pages/ReportsPage';
+import { CalendarPage } from './pages/CalendarPage';
+import { ChatPage } from './pages/ChatPage';
 import { UsersPermissionsPage } from './pages/UsersPermissionsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -33,7 +36,12 @@ const PageRouter: React.FC = () => {
   }
 
   if (!isAuthenticated || currentPage === 'login') {
-    return <LoginPage />;
+    return (
+      <>
+        <LoginPage />
+        <AiAssistantDrawer />
+      </>
+    );
   }
 
   const renderPage = () => {
@@ -68,6 +76,10 @@ const PageRouter: React.FC = () => {
         return <FinancePage />;
       case 'reports':
         return <ReportsPage />;
+      case 'calendar':
+        return <CalendarPage />;
+      case 'chat':
+        return <ChatPage />;
       case 'users':
         return <UsersPermissionsPage />;
       case 'settings':
@@ -77,7 +89,12 @@ const PageRouter: React.FC = () => {
     }
   };
 
-  return <AppLayout>{renderPage()}</AppLayout>;
+  return (
+    <>
+      <AppLayout>{renderPage()}</AppLayout>
+      <AiAssistantDrawer />
+    </>
+  );
 };
 
 export default function App() {

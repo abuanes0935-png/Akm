@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
-import { translations } from '../i18n/translations';
+import { getImeiStatusLabel, getWarrantyStatusLabel, translations } from '../i18n/translations';
 import type { WarrantyStatus } from '../types/shop';
 import { formatDateShort } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -10,6 +10,7 @@ import { Modal } from '../components/ui/Modal';
 export const WarrantyPage: React.FC = () => {
   const {
     language,
+    persistenceMode,
     warranties,
     products,
     imeiUnits,
@@ -19,6 +20,7 @@ export const WarrantyPage: React.FC = () => {
     updateWarrantyStatus,
   } = useShopStore();
   const t = translations[language];
+  const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -60,9 +62,13 @@ export const WarrantyPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${warranties.length} ${t.common.totalCount} · ${t.demoRecordBadge}`}
+        meta={`${warranties.length} ${t.common.totalCount}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
         title={t.pages.warranty}
-        subtitle="Log device service intake, IMEI warranty verification, and supplier RMA status."
+        subtitle={
+          isAm
+            ? 'የስልክ ጥገና አቀባበል፣ የ IMEI ዋስትና ማረጋገጫ እና የአቅራቢ ተመላሽ ሁኔታን ይመዝግቡ።'
+            : 'Log device service intake, IMEI warranty verification, and supplier RMA status.'
+        }
         action={
           <button
             type="button"
@@ -70,7 +76,7 @@ export const WarrantyPage: React.FC = () => {
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            New Warranty Claim
+            {isAm ? 'አዲስ የዋስትና ጥያቄ' : 'New Warranty Claim'}
           </button>
         }
       />
@@ -80,11 +86,11 @@ export const WarrantyPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">Claim #</th>
-                <th className="px-4 py-3">Device & IMEI</th>
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Issue</th>
-                <th className="px-4 py-3">Expires</th>
+                <th className="px-5 py-3">{isAm ? 'ጥያቄ #' : 'Claim #'}</th>
+                <th className="px-4 py-3">{isAm ? 'ስልክ እና IMEI' : 'Device & IMEI'}</th>
+                <th className="px-4 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
+                <th className="px-4 py-3">{isAm ? 'ችግሩ' : 'Issue'}</th>
+                <th className="px-4 py-3">{isAm ? 'የሚያበቃበት ቀን' : 'Expires'}</th>
                 <th className="px-5 py-3">{t.common.status}</th>
               </tr>
             </thead>
@@ -100,25 +106,25 @@ export const WarrantyPage: React.FC = () => {
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-slate-900">{prod}</p>
                       <p className="font-mono text-xs text-slate-500">
-                        {w.imei1 ? `IMEI: ${w.imei1}` : 'Accessory / Non-IMEI'}
+                        {w.imei1 ? `IMEI: ${w.imei1}` : (isAm ? 'ተጨማሪ ዕቃ / ያለ IMEI' : 'Accessory / Non-IMEI')}
                       </p>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-700">{cust}</td>
                     <td className="px-4 py-3.5 text-xs text-slate-600">{w.issueDescription}</td>
                     <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                      {formatDateShort(w.warrantyExpiry)}
+                      {formatDateShort(w.warrantyExpiry, language)}
                     </td>
                     <td className="px-5 py-3.5">
                       <select
-                        aria-label={`Status for ${w.claimNumber}`}
+                        aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
                         value={w.status}
                         onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
                         className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
                       >
-                        <option value="intake">Intake</option>
-                        <option value="diagnosing">Diagnosing</option>
-                        <option value="supplier_rma">Supplier RMA</option>
-                        <option value="resolved">Resolved</option>
+                        <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
+                        <option value="diagnosing">{getWarrantyStatusLabel('diagnosing', language)}</option>
+                        <option value="supplier_rma">{getWarrantyStatusLabel('supplier_rma', language)}</option>
+                        <option value="resolved">{getWarrantyStatusLabel('resolved', language)}</option>
                       </select>
                     </td>
                   </tr>
@@ -129,10 +135,10 @@ export const WarrantyPage: React.FC = () => {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Log Warranty Claim">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={isAm ? 'የዋስትና ጥያቄ መዝግብ' : 'Log Warranty Claim'}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Customer</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ደንበኛ' : 'Customer'}</label>
             <select
               value={form.customerId}
               onChange={(e) => setForm({ ...form, customerId: e.target.value })}
@@ -146,7 +152,7 @@ export const WarrantyPage: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Product</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ምርት' : 'Product'}</label>
             <select
               value={form.productId}
               onChange={(e) => setForm({ ...form, productId: e.target.value, imeiUnitId: '' })}
@@ -160,24 +166,28 @@ export const WarrantyPage: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Linked IMEI (Optional)</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'የተያያዘ IMEI (አማራጭ)' : 'Linked IMEI (Optional)'}
+            </label>
             <select
               value={form.imeiUnitId}
               onChange={(e) => setForm({ ...form, imeiUnitId: e.target.value })}
               className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
             >
-              <option value="">None / Accessory</option>
+              <option value="">{isAm ? 'የለም / ተጨማሪ ዕቃ' : 'None / Accessory'}</option>
               {imeiUnits
                 .filter((u) => u.productId === form.productId)
                 .map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.imei1} ({u.status})
+                    {u.imei1} ({getImeiStatusLabel(u.status, language)})
                   </option>
                 ))}
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Issue Description</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              {isAm ? 'የችግሩ ዝርዝር' : 'Issue Description'}
+            </label>
             <textarea
               required
               rows={3}

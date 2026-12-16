@@ -6,6 +6,15 @@ interface ErrorBoundaryState {
   message: string;
 }
 
+function isAmharic(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('ab_language') === 'am' || document.documentElement.lang === 'am';
+  } catch {
+    return false;
+  }
+}
+
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
@@ -18,12 +27,13 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error.message || 'An unexpected error occurred.',
+      message: error.message || '',
     };
   }
 
   render() {
     if (this.state.hasError) {
+      const am = isAmharic();
       return (
         <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center">
@@ -31,16 +41,19 @@ export class ErrorBoundary extends React.Component<
               <AlertTriangle className="h-5 w-5" />
             </div>
             <h1 className="mt-4 font-display text-lg font-semibold text-slate-900">
-              Application Error
+              {am ? 'የአፕሊኬሽን ስህተት' : 'Application Error'}
             </h1>
-            <p className="mt-2 break-words text-xs text-slate-600">{this.state.message}</p>
+            <p className="mt-2 break-words text-xs text-slate-600">
+              {this.state.message ||
+                (am ? 'ያልተጠበቀ ስህተት ተከስቷል።' : 'An unexpected error occurred.')}
+            </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="mt-5 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
             >
               <RotateCcw className="h-4 w-4" />
-              Reload Application
+              {am ? 'ገጹን ዳግም አስጀምር' : 'Reload Application'}
             </button>
           </div>
         </div>

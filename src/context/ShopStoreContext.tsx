@@ -17,6 +17,7 @@ import {
   DEMO_WARRANTIES,
 } from '../data/demoData';
 import { auth, logOutFirebase, signInWithGoogle } from '../lib/firebase/client';
+import { clearWorkspaceToken } from '../lib/workspace/auth';
 import {
   claimStaffInvite,
   createBranchDoc,
@@ -227,6 +228,17 @@ interface ShopStoreValue {
 }
 
 const INVITE_STORAGE_KEY = 'ab_pending_invite';
+const LANGUAGE_STORAGE_KEY = 'ab_language';
+
+function readInitialLanguage(): Language {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    return stored === 'am' ? 'am' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 function readInitialInviteCode(): string | null {
   if (typeof window === 'undefined') return null;
@@ -261,8 +273,25 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     detail?: string;
   } | null>(null);
   const [persistenceMode, setPersistenceMode] = useState<'firebase' | 'demo'>('demo');
+  const [language, setLanguageState] = useState<Language>(() => readInitialLanguage());
 
-  const [language, setLanguage] = useState<Language>('en');
+  const setLanguage = (lang: Language) => {
+    setLanguageState(lang);
+    try {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage errors in restricted browsing contexts
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+  };
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language;
+    }
+  }, [language]);
   const [currentPage, setCurrentPage] = useState<PageId>('login');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [activeUserId, setActiveUserId] = useState<string>(DEMO_USERS[0].id);
@@ -399,6 +428,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             setCurrentPage((prev) => (prev === 'login' ? 'dashboard' : prev));
             await loadCloudWorkspace(user);
           } else {
+            clearWorkspaceToken();
             setPersistenceMode('demo');
           }
         } catch (error) {
@@ -429,7 +459,10 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return (
         users.find((u) => u.id === activeUserId) ?? {
           id: firebaseUser.uid,
-          name: firebaseUser.displayName ?? firebaseUser.email ?? 'Shop Owner',
+          name:
+            firebaseUser.displayName ??
+            firebaseUser.email ??
+            (language === 'am' ? 'የሱቅ ባለቤት' : 'Shop Owner'),
           email: firebaseUser.email ?? '',
           role: 'owner',
           branchId: branches[0]?.id ?? 'all',
@@ -439,7 +472,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       );
     }
     return users.find((u) => u.id === activeUserId) ?? users[0] ?? DEMO_USERS[0];
-  }, [persistenceMode, firebaseUser, joinedMemberProfile, users, activeUserId, branches]);
+  }, [persistenceMode, firebaseUser, joinedMemberProfile, users, activeUserId, branches, language]);
 
   const loginWithGoogleAccount = async (): Promise<{ ok: boolean; error?: string }> => {
     try {
@@ -465,6 +498,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const logout = async () => {
+    clearWorkspaceToken();
     if (firebaseUser) {
       await logOutFirebase();
     }
@@ -497,7 +531,12 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const prod = products.find((p) => p.id === productId);
     if (!prod) return 0;
     if (prod.trackingType === 'imei') {
-      return imeiUnits.filter((u) => u.productId === productId && u.status === 'in_stock').length;
+      return imeiUnits.filter(
+        (u) =>
+          u.productId === productId &&
+          u.status === 'in_stock' &&
+          (settings.activeBranchId === 'all' || u.branchId === settings.activeBranchId)
+      ).length;
     }
     return prod.stockQuantity;
   };
@@ -625,13 +664,28 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     input: RegisterProductInput
   ): Promise<{ ok: boolean; error?: string; product?: Product }> => {
     if (!input.name.trim() || !input.sku.trim()) {
-      return { ok: false, error: 'Product name and SKU are required.' };
+      return {
+        ok: false,
+        error: language === 'am' ? 'የምርት ስም እና SKU መለያ ያስፈልጋሉ።' : 'Product name and SKU are required.',
+      };
     }
     if (products.some((p) => p.sku.toLowerCase() === input.sku.trim().toLowerCase())) {
-      return { ok: false, error: 'A product with this SKU already exists in the catalog.' };
+      return {
+        ok: false,
+        error:
+          language === 'am'
+            ? 'ይህ SKU መለያ ቀድሞ ተመዝግቧል።'
+            : 'A product with this SKU already exists in the catalog.',
+      };
     }
     if (!input.branchId || !input.brandId || !input.categoryId) {
-      return { ok: false, error: 'Branch, Brand, and Category are required.' };
+      return {
+        ok: false,
+        error:
+          language === 'am'
+            ? 'ቅርንጫፍ፣ ብራንድ እና ምድብ ያስፈልጋሉ።'
+            : 'Branch, Brand, and Category are required.',
+      };
     }
 
     const payload = {
@@ -676,20 +730,35 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   ): Promise<{ ok: boolean; error?: string; product?: Product }> => {
     const existing = products.find((p) => p.id === id);
     if (!existing) {
-      return { ok: false, error: 'Product not found.' };
+      return { ok: false, error: language === 'am' ? 'ምርቱ አልተገኘም።' : 'Product not found.' };
     }
     if (!input.name.trim() || !input.sku.trim()) {
-      return { ok: false, error: 'Product name and SKU are required.' };
+      return {
+        ok: false,
+        error: language === 'am' ? 'የምርት ስም እና SKU መለያ ያስፈልጋሉ።' : 'Product name and SKU are required.',
+      };
     }
     if (
       products.some(
         (p) => p.id !== id && p.sku.toLowerCase() === input.sku.trim().toLowerCase()
       )
     ) {
-      return { ok: false, error: 'A product with this SKU already exists in the catalog.' };
+      return {
+        ok: false,
+        error:
+          language === 'am'
+            ? 'ይህ SKU መለያ ቀድሞ ተመዝግቧል።'
+            : 'A product with this SKU already exists in the catalog.',
+      };
     }
     if (!input.branchId || !input.brandId || !input.categoryId) {
-      return { ok: false, error: 'Branch, Brand, and Category are required.' };
+      return {
+        ok: false,
+        error:
+          language === 'am'
+            ? 'ቅርንጫፍ፣ ብራንድ እና ምድብ ያስፈልጋሉ።'
+            : 'Branch, Brand, and Category are required.',
+      };
     }
 
     const payload = {
@@ -820,17 +889,28 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     setProducts((prev) =>
       prev.map((prod) => {
-        const matched = po.items.find((i) => i.productId === prod.id);
-        if (matched && prod.trackingType === 'quantity') {
-          return {
-            ...prod,
-            stockQuantity: prod.stockQuantity + matched.quantity,
-            purchasePrice: matched.unitCost,
-          };
-        }
-        return prod;
+        if (prod.trackingType !== 'quantity') return prod;
+        const matchedItems = po.items.filter((i) => i.productId === prod.id);
+        if (matchedItems.length === 0) return prod;
+        const addedQty = matchedItems.reduce((sum, i) => sum + i.quantity, 0);
+        const lastCost = matchedItems[matchedItems.length - 1].unitCost;
+        return {
+          ...prod,
+          stockQuantity: prod.stockQuantity + addedQty,
+          purchasePrice: lastCost,
+        };
       })
     );
+
+    if (po.paymentStatus === 'unpaid' && po.totalCost > 0) {
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === po.supplierId
+            ? { ...s, balancePayable: s.balancePayable + po.totalCost }
+            : s
+        )
+      );
+    }
   };
 
   const addCustomer = async (cust: Omit<Customer, 'id' | 'isDemoRecord'>) => {
@@ -884,16 +964,23 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     input: CreateSaleInput
   ): Promise<{ ok: boolean; error?: string; sale?: Sale }> => {
     if (input.items.length === 0) {
-      return { ok: false, error: 'Cart is empty.' };
+      return { ok: false, error: language === 'am' ? 'የሽያጭ ቅርጫቱ ባዶ ነው።' : 'Cart is empty.' };
     }
 
     const subtotal = input.items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-    const total = Math.max(0, subtotal - input.discount);
-    const paidAmount = Math.min(total, Math.max(0, input.paidAmount));
+    const discount = Math.min(subtotal, Math.max(0, Number(input.discount) || 0));
+    const total = Math.max(0, subtotal - discount);
+    const paidAmount = Math.min(total, Math.max(0, Number(input.paidAmount) || 0));
     const debtAmount = Math.max(0, total - paidAmount);
 
     if (debtAmount > 0 && !input.customerId) {
-      return { ok: false, error: 'A registered customer is required for credit or partial sales.' };
+      return {
+        ok: false,
+        error:
+          language === 'am'
+            ? 'ለብድር ወይም ለከፊል ክፍያ ሽያጭ የተመዘገበ ደንበኛ መምረጥ ያስፈልጋል።'
+            : 'A registered customer is required for credit or partial sales.',
+      };
     }
 
     const customer = customers.find((c) => c.id === input.customerId);
@@ -906,7 +993,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       date: new Date().toISOString(),
       items: input.items,
       subtotal,
-      discount: input.discount,
+      discount,
       total,
       paidAmount,
       debtAmount,
