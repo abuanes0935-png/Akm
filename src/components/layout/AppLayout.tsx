@@ -30,6 +30,8 @@ import {
 import { useShopStore } from '../../context/ShopStoreContext';
 import { getRoleLabel, translations } from '../../i18n/translations';
 import type { PageId } from '../../types/shop';
+import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { OfflineIndicator } from '../pwa/OfflineIndicator';
 
 interface NavGroup {
   labelKey: keyof typeof translations.en.navGroups;
@@ -195,6 +197,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             {persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}
           </p>
         </div>
+        <div className="mb-2 space-y-1.5">
+          <PWAInstallButton variant="sidebar" showAlways />
+        </div>
         <button
           type="button"
           onClick={() => void logout()}
@@ -267,6 +272,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               </select>
             </div>
 
+            {/* In-app PWA install trigger when browser supports native prompt or on iOS */}
+            <PWAInstallButton variant="header" />
+
             {/* Language toggle */}
             <div
               className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
@@ -299,6 +307,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             </div>
           </div>
         </header>
+
+        <OfflineIndicator />
 
         {/* Compact mobile branch selector */}
         {branches.length > 0 && (

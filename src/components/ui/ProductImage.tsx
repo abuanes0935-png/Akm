@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Smartphone } from 'lucide-react';
 
 interface ProductImageProps {
@@ -9,6 +9,10 @@ interface ProductImageProps {
 
 export const ProductImage: React.FC<ProductImageProps> = ({ src, alt, className = 'h-10 w-10' }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (

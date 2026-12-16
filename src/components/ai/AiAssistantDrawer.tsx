@@ -1,5 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Bot, MessageCircle, RotateCcw, Send, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  Loader2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Send,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { translations } from '../../i18n/translations';
 import { formatETB, isSameDay } from '../../utils/formatters';
@@ -13,6 +25,53 @@ interface ChatMessage {
 interface QuickChip {
   label: string;
   query: string;
+}
+
+interface SpeechRecognitionEventLike {
+  results: {
+    [index: number]: {
+      [index: number]: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+const SOUND_PREF_KEY = 'ab_ai_sound';
+
+function readSoundPreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(SOUND_PREF_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
 export const AiAssistantDrawer: React.FC = () => {
@@ -39,7 +98,224 @@ export const AiAssistantDrawer: React.FC = () => {
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundPreference());
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isListening, setIsListening] = useState(false);
+
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioAbortRef = useRef<AbortController | null>(null);
+  const audioUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const soundEnabledRef = useRef(soundEnabled);
+  const openRef = useRef(open);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      window.localStorage.setItem(SOUND_PREF_KEY, String(soundEnabled));
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
+  const stopSpeaking = useCallback(() => {
+    if (audioAbortRef.current) {
+      audioAbortRef.current.abort();
+      audioAbortRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+    }
+    setSpeakingMsgId(null);
+    setLoadingAudioMsgId(null);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // Ignore already-stopped recognition
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  }, []);
+
+  const clearAudioCache = useCallback(() => {
+    stopSpeaking();
+    for (const url of audioUrlCacheRef.current.values()) {
+      URL.revokeObjectURL(url);
+    }
+    audioUrlCacheRef.current.clear();
+  }, [stopSpeaking]);
+
+  useEffect(() => {
+    return () => {
+      stopListening();
+      clearAudioCache();
+    };
+  }, [clearAudioCache, stopListening]);
+
+  const playAudioUrl = useCallback(
+    async (msgId: string, url: string) => {
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.pause();
+      audio.src = url;
+      audio.onended = () => {
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+      };
+      audio.onerror = () => {
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        setVoiceError(
+          isAm ? 'ድምጹን ማጫወት አልተቻለም። እንደገና ይሞክሩ።' : 'Could not play audio. Please try again.'
+        );
+      };
+      setSpeakingMsgId(msgId);
+      try {
+        await audio.play();
+      } catch (err) {
+        setSpeakingMsgId(null);
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError') {
+          setVoiceError(
+            isAm
+              ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
+              : 'Tap "Listen" below the reply to play audio.'
+          );
+        } else {
+          setVoiceError(
+            isAm ? 'ድምጹን ማጫወት አልተቻለም።' : 'Unable to play assistant voice.'
+          );
+        }
+      }
+    },
+    [isAm]
+  );
+
+  const speakText = useCallback(
+    async (msgId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      if (speakingMsgId === msgId || loadingAudioMsgId === msgId) {
+        stopSpeaking();
+        return;
+      }
+
+      stopSpeaking();
+      setVoiceError(null);
+
+      const cachedUrl = audioUrlCacheRef.current.get(msgId);
+      if (cachedUrl) {
+        await playAudioUrl(msgId, cachedUrl);
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setVoiceError(
+          isAm
+            ? 'ድምጽ ለማመንጨት ኢንተርኔት ያስፈልጋል።'
+            : 'Internet connection is required to play new voice replies.'
+        );
+        return;
+      }
+
+      const controller = new AbortController();
+      audioAbortRef.current = controller;
+      setLoadingAudioMsgId(msgId);
+
+      try {
+        const res = await fetch('/api/ai/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: trimmed, language }),
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted) return;
+
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+          const detail = errPayload.error ? ` (${res.status})` : '';
+          setVoiceError(
+            isAm
+              ? `ድምጽ ማዘጋጀት አልተቻለም${detail}።`
+              : `Could not generate voice audio${detail}.`
+          );
+          return;
+        }
+
+        const rawBlob = await res.blob();
+        if (controller.signal.aborted) return;
+
+        const audioBlob = rawBlob.type
+          ? rawBlob
+          : new Blob([rawBlob], { type: 'audio/wav' });
+        const url = URL.createObjectURL(audioBlob);
+
+        if (audioUrlCacheRef.current.size >= 20) {
+          const oldestKey = audioUrlCacheRef.current.keys().next().value;
+          if (oldestKey) {
+            const oldestUrl = audioUrlCacheRef.current.get(oldestKey);
+            if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+            audioUrlCacheRef.current.delete(oldestKey);
+          }
+        }
+        audioUrlCacheRef.current.set(msgId, url);
+        setLoadingAudioMsgId(null);
+
+        if (!openRef.current) return;
+        await playAudioUrl(msgId, url);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setVoiceError(
+          isAm ? 'የድምጽ አገልግሎት ጊዜያዊ ችግር አጋጥሞታል።' : 'Voice service is temporarily unavailable.'
+        );
+      } finally {
+        if (audioAbortRef.current === controller) {
+          audioAbortRef.current = null;
+        }
+        setLoadingAudioMsgId((prev) => (prev === msgId ? null : prev));
+      }
+    },
+    [isAm, language, loadingAudioMsgId, playAudioUrl, speakingMsgId, stopSpeaking]
+  );
+
+  const toggleSound = () => {
+    setVoiceError(null);
+    setSoundEnabled((prev) => {
+      if (prev) {
+        stopSpeaking();
+      }
+      return !prev;
+    });
+  };
+
+  const handleCloseDrawer = () => {
+    stopListening();
+    stopSpeaking();
+    setOpen(false);
+  };
+
+  const handleClearChat = () => {
+    clearAudioCache();
+    setVoiceError(null);
+    setMessages([]);
+  };
 
   const shopName = settings.shopName?.trim() || 'ab mobil.com';
 
@@ -407,9 +683,22 @@ export const AiAssistantDrawer: React.FC = () => {
     }, 60);
   };
 
+  const deliverAssistantReply = (replyText: string) => {
+    const replyId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setMessages((prev) => [...prev, { id: replyId, role: 'assistant', text: replyText }]);
+    scrollToBottom();
+    if (soundEnabledRef.current && openRef.current) {
+      void speakText(replyId, replyText);
+    }
+  };
+
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || isLoading) return;
+
+    stopListening();
+    stopSpeaking();
+    setVoiceError(null);
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -430,11 +719,7 @@ export const AiAssistantDrawer: React.FC = () => {
     if (!isAuthenticated) {
       const reply = buildPublicMobileShopReply(trimmed);
       window.setTimeout(() => {
-        setMessages((prev) => [
-          ...prev,
-          { id: `a-${Date.now()}`, role: 'assistant', text: reply },
-        ]);
-        scrollToBottom();
+        deliverAssistantReply(reply);
       }, 150);
       return;
     }
@@ -448,11 +733,7 @@ export const AiAssistantDrawer: React.FC = () => {
     ) {
       const reply = buildLocalLiveReply(trimmed);
       window.setTimeout(() => {
-        setMessages((prev) => [
-          ...prev,
-          { id: `a-${Date.now()}`, role: 'assistant', text: reply },
-        ]);
-        scrollToBottom();
+        deliverAssistantReply(reply);
       }, 150);
       return;
     }
@@ -478,19 +759,73 @@ export const AiAssistantDrawer: React.FC = () => {
       const replyText =
         response.ok && data.reply ? data.reply : buildLocalLiveReply(trimmed);
 
-      setMessages((prev) => [
-        ...prev,
-        { id: `a-${Date.now()}`, role: 'assistant', text: replyText },
-      ]);
+      deliverAssistantReply(replyText);
     } catch {
       const fallbackReply = buildLocalLiveReply(trimmed);
-      setMessages((prev) => [
-        ...prev,
-        { id: `a-${Date.now()}`, role: 'assistant', text: fallbackReply },
-      ]);
+      deliverAssistantReply(fallbackReply);
     } finally {
       setIsLoading(false);
-      scrollToBottom();
+    }
+  };
+
+  const toggleListening = () => {
+    setVoiceError(null);
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceError(
+        isAm
+          ? 'የድምጽ መጻፊያ በዚህ ብራውዘር አይደገፍም። ጥያቄዎን በጽሁፍ ይላኩ ወይም Chrome ይጠቀሙ።'
+          : 'Voice input is not supported in this browser. Type your message or use Chrome.'
+      );
+      return;
+    }
+    stopSpeaking();
+    try {
+      const recognition = new Ctor();
+      recognition.lang = isAm ? 'am-ET' : 'en-US';
+      recognition.interimResults = false;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        if (transcript) {
+          setInput(transcript);
+          void sendMessage(transcript);
+        }
+      };
+      recognition.onerror = (event) => {
+        const code = event.error ?? '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setVoiceError(
+            isAm
+              ? 'የማይክሮፎን ፍቃድ አልተሰጠም። በብራውዘሩ ቅንብር ማይክሮፎን ይፍቀዱ።'
+              : 'Microphone permission denied. Allow microphone access in your browser.'
+          );
+        } else if (code === 'no-speech') {
+          setVoiceError(
+            isAm ? 'ድምጽ አልተሰማም። እንደገና ይናገሩ።' : 'No speech detected. Please try again.'
+          );
+        }
+        setIsListening(false);
+      };
+      recognition.onend = () => {
+        setIsListening(false);
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
+        }
+      };
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      setVoiceError(
+        isAm ? 'ማይክሮፎኑን ማስጀመር አልተቻለም።' : 'Could not start microphone.'
+      );
     }
   };
 
@@ -539,10 +874,44 @@ export const AiAssistantDrawer: React.FC = () => {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleSound}
+                aria-pressed={soundEnabled}
+                title={
+                  soundEnabled
+                    ? isAm
+                      ? 'ድምጽ ዝጋ'
+                      : 'Mute voice replies'
+                    : isAm
+                    ? 'ድምጽ ክፈት'
+                    : 'Enable voice replies'
+                }
+                aria-label={
+                  soundEnabled
+                    ? isAm
+                      ? 'የረዳቱን ድምጽ ዝጋ'
+                      : 'Mute assistant voice'
+                    : isAm
+                    ? 'የረዳቱን ድምጽ ክፈት'
+                    : 'Unmute assistant voice'
+                }
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                  soundEnabled
+                    ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/40 hover:text-white'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4" />
+                )}
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setMessages([])}
+                  onClick={handleClearChat}
                   title={t.ai.clear}
                   aria-label={t.ai.clear}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -552,7 +921,7 @@ export const AiAssistantDrawer: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={handleCloseDrawer}
                 aria-label={isAm ? 'ረዳቱን ዝጋ' : 'Close assistant'}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
               >
@@ -564,27 +933,81 @@ export const AiAssistantDrawer: React.FC = () => {
           {/* Messages */}
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-3.5">
             <div className="flex justify-start">
-              <div className="max-w-[88%] whitespace-pre-line rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800">
-                {t.ai.welcome}
+              <div className="max-w-[88%] rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800">
+                <p className="whitespace-pre-line">{t.ai.welcome}</p>
+                <div className="mt-2 flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => void speakText(`welcome-${language}`, t.ai.welcome)}
+                    className="inline-flex min-h-[26px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700"
+                  >
+                    {loadingAudioMsgId === `welcome-${language}` ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>{isAm ? 'በመጫን ላይ...' : 'Loading...'}</span>
+                      </>
+                    ) : speakingMsgId === `welcome-${language}` ? (
+                      <>
+                        <Square className="h-2.5 w-2.5 fill-current text-blue-600" />
+                        <span className="text-blue-700">{isAm ? 'አቁም' : 'Stop'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3 w-3" />
+                        <span>{isAm ? 'አድምጥ' : 'Listen'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
+            {messages.map((msg) => {
+              const isMsgLoading = loadingAudioMsgId === msg.id;
+              const isMsgSpeaking = speakingMsgId === msg.id;
+              return (
                 <div
-                  className={`max-w-[88%] whitespace-pre-line rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'bg-blue-600 text-white'
-                      : 'border border-slate-200 bg-white text-slate-800'
-                  }`}
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
-                  {msg.text}
+                  <div
+                    className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                      msg.role === 'user'
+                        ? 'whitespace-pre-line bg-blue-600 text-white'
+                        : 'border border-slate-200 bg-white text-slate-800'
+                    }`}
+                  >
+                    <p className="whitespace-pre-line">{msg.text}</p>
+                    {msg.role === 'assistant' && (
+                      <div className="mt-2 flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => void speakText(msg.id, msg.text)}
+                          className="inline-flex min-h-[26px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700"
+                        >
+                          {isMsgLoading ? (
+                            <>
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <span>{isAm ? 'በመጫን ላይ...' : 'Loading...'}</span>
+                            </>
+                          ) : isMsgSpeaking ? (
+                            <>
+                              <Square className="h-2.5 w-2.5 fill-current text-blue-600" />
+                              <span className="text-blue-700">{isAm ? 'አቁም' : 'Stop'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3 w-3" />
+                              <span>{isAm ? 'አድምጥ' : 'Listen'}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
             {isLoading && (
               <div className="flex justify-start">
@@ -596,6 +1019,20 @@ export const AiAssistantDrawer: React.FC = () => {
 
             <div ref={listEndRef} />
           </div>
+
+          {voiceError && (
+            <div className="flex items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+              <span className="leading-snug">{voiceError}</span>
+              <button
+                type="button"
+                onClick={() => setVoiceError(null)}
+                aria-label={isAm ? 'ዝጋ' : 'Dismiss'}
+                className="shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-100"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
 
           {/* Quick Reply Chips */}
           <div className="flex flex-wrap gap-1.5 border-t border-slate-200 bg-white px-3 py-2.5">
@@ -615,24 +1052,61 @@ export const AiAssistantDrawer: React.FC = () => {
           {/* Composer */}
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5"
+            className="flex items-center gap-1.5 border-t border-slate-200 bg-white p-2.5"
           >
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={toggleListening}
+              aria-pressed={isListening}
+              title={
+                isListening
+                  ? isAm
+                    ? 'ማዳመጥ አቁም'
+                    : 'Stop listening'
+                  : isAm
+                  ? 'በድምጽ ይጠይቁ'
+                  : 'Ask by voice'
+              }
+              aria-label={
+                isListening
+                  ? isAm
+                    ? 'ማዳመጥ አቁም'
+                    : 'Stop voice input'
+                  : isAm
+                  ? 'በድምጽ ይጠይቁ'
+                  : 'Start voice input'
+              }
+              className={`inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
+                isListening
+                  ? 'animate-pulse border-red-300 bg-red-600 text-white'
+                  : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700'
+              }`}
+            >
+              {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </button>
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={t.ai.placeholder}
+              placeholder={
+                isListening
+                  ? isAm
+                    ? 'እያዳመጥኩ ነው... ይናገሩ'
+                    : 'Listening... speak now'
+                  : t.ai.placeholder
+              }
               disabled={isLoading}
-              className="min-h-[38px] flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
             />
             <button
               type="submit"
               disabled={isLoading || !input.trim()}
               aria-label={t.ai.send}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+              className="inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>{t.ai.send}</span>
+              <span className="hidden sm:inline">{t.ai.send}</span>
             </button>
           </form>
         </aside>

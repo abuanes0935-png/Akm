@@ -105,7 +105,7 @@ export const SuppliersPage: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {isAm ? 'አቅራቢ ጨምር' : 'Add Supplier'}
@@ -113,61 +113,109 @@ export const SuppliersPage: React.FC = () => {
         }
       />
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'የአቅራቢ ስም' : 'Supplier Name'}</th>
-                <th className="px-4 py-3">{isAm ? 'ተጠሪ / ስልክ' : 'Contact'}</th>
-                <th className="px-4 py-3">{isAm ? 'ከተማ' : 'City'}</th>
-                <th className="px-4 py-3 text-right">{isAm ? 'የሚከፈል ቀሪ ዕዳ' : 'Balance Payable'}</th>
-                <th className="px-5 py-3 text-right">{t.common.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {suppliers.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50/70">
-                  <td className="px-5 py-3.5">
-                    <p className="font-medium text-slate-900">{s.name}</p>
-                    <p className="text-xs text-slate-500">{s.email}</p>
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <p className="text-xs font-medium text-slate-800">{s.contactPerson}</p>
-                    <p className="font-mono text-xs text-slate-500">{s.phone}</p>
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-600">{s.city}</td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                    {formatETB(s.balancePayable, language)}
-                  </td>
-                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(s)}
-                        aria-label={`${t.common.edit} ${s.name}`}
-                        title={t.common.edit}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingSupplier(s)}
-                        aria-label={`${t.common.delete} ${s.name}`}
-                        title={t.common.delete}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {suppliers.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ገና የተመዘገበ አቅራቢ የለም።' : 'No suppliers added yet.'}
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {suppliers.map((s) => (
+              <div key={s.id} className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">{s.name}</p>
+                    <p className="truncate text-xs text-slate-600">
+                      {s.contactPerson} · {s.city}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500">{s.phone}</p>
+                  </div>
+                  <div className="inline-flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(s)}
+                      aria-label={`${t.common.edit} ${s.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingSupplier(s)}
+                      aria-label={`${t.common.delete} ${s.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
+                  <span className="text-slate-500">{isAm ? 'የሚከፈል ቀሪ ዕዳ' : 'Balance Payable'}</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {formatETB(s.balancePayable, language)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'የአቅራቢ ስም' : 'Supplier Name'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ተጠሪ / ስልክ' : 'Contact'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ከተማ' : 'City'}</th>
+                    <th className="px-4 py-3 text-right">{isAm ? 'የሚከፈል ቀሪ ዕዳ' : 'Balance Payable'}</th>
+                    <th className="px-5 py-3 text-right">{t.common.actions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {suppliers.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-medium text-slate-900">{s.name}</p>
+                        <p className="text-xs text-slate-500">{s.email}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="text-xs font-medium text-slate-800">{s.contactPerson}</p>
+                        <p className="font-mono text-xs text-slate-500">{s.phone}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">{s.city}</td>
+                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {formatETB(s.balancePayable, language)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(s)}
+                            aria-label={`${t.common.edit} ${s.name}`}
+                            title={t.common.edit}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingSupplier(s)}
+                            aria-label={`${t.common.delete} ${s.name}`}
+                            title={t.common.delete}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal
         open={modalOpen}
@@ -205,7 +253,7 @@ export const SuppliersPage: React.FC = () => {
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ስልክ' : 'Phone'}</label>
               <input
-                type="text"
+                type="tel"
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
@@ -235,6 +283,7 @@ export const SuppliersPage: React.FC = () => {
               </label>
               <input
                 type="number"
+                step="any"
                 min={0}
                 value={form.balancePayable}
                 onChange={(e) => setForm({ ...form, balancePayable: e.target.value })}

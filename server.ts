@@ -21,13 +21,49 @@ interface AiChatRequestBody {
   shopContext?: unknown;
 }
 
+interface AiTtsRequestBody {
+  text?: unknown;
+  language?: unknown;
+}
+
+const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+
+const ai = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : null;
+
+// Audio TTS and transcription require v1beta (SDK 3.0+ defaults to v1).
+const audioAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : null;
+
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 30;
+const RATE_MAX_REQUESTS = 45;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function pruneRateBuckets(now: number): void {
+  if (rateBuckets.size <= 500) return;
+  for (const [key, value] of rateBuckets.entries()) {
+    if (now > value.resetAt) {
+      rateBuckets.delete(key);
+    }
+  }
+  if (rateBuckets.size > 1000) {
+    rateBuckets.clear();
+  }
+}
 
 function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
+  pruneRateBuckets(now);
   const entry = rateBuckets.get(clientIp);
   if (!entry || now > entry.resetAt) {
     rateBuckets.set(clientIp, { count: 1, resetAt: now + RATE_WINDOW_MS });
@@ -47,6 +83,25 @@ function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): v
 function clampString(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
+}
+
+function sanitizeTextForSpeech(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[ \t]*[#•▪*-]+[ \t]*/gm, '')
+    .replace(/—/g, ', ')
+    .replace(/\n{2,}/g, '. ')
+    .replace(/\n/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (cleaned.length <= 1200) return cleaned;
+  const slice = cleaned.slice(0, 1200);
+  const lastBreak = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('።'), slice.lastIndexOf(' '));
+  return (lastBreak > 400 ? slice.slice(0, lastBreak + 1) : slice).trim();
 }
 
 function parseHistory(raw: unknown): ChatHistoryMessage[] {
@@ -85,8 +140,7 @@ async function startServer() {
   });
 
   app.post('/api/ai/chat', rateLimitMiddleware, async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
+    if (!ai) {
       res.status(503).json({
         error: 'GEMINI_API_KEY is not configured on the server.',
       });
@@ -132,12 +186,8 @@ async function startServer() {
       `CURRENT USER QUESTION:\n${message}`,
     ].join('\n\n');
 
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
       const interaction = await Promise.race([
         ai.interactions.create({
           model: 'gemini-3.5-flash-lite',
@@ -146,7 +196,7 @@ async function startServer() {
           store: false,
         }),
         new Promise<never>((_resolve, reject) => {
-          setTimeout(() => {
+          timeoutHandle = setTimeout(() => {
             reject(new Error('AI_UPSTREAM_TIMEOUT: Assistant took too long to respond.'));
           }, 15_000);
         }),
@@ -172,6 +222,109 @@ async function startServer() {
         ? 403
         : 500;
       res.status(statusCode).json({ error: errMessage });
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+  });
+
+  app.post('/api/ai/tts', rateLimitMiddleware, async (req: Request, res: Response) => {
+    if (!audioAi) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as AiTtsRequestBody;
+    const spokenText = sanitizeTextForSpeech(body.text);
+    if (!spokenText) {
+      res.status(400).json({ error: 'Text is required for speech generation.' });
+      return;
+    }
+
+    const hasEthiopic = /[\u1200-\u137F]/.test(spokenText);
+    const isAmharic = hasEthiopic || body.language === 'am';
+
+    const runTts = async (speechLanguage?: string) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const speechEntry: { voice: string; language?: string } = { voice: 'Kore' };
+        if (speechLanguage) {
+          speechEntry.language = speechLanguage;
+        }
+        return await Promise.race([
+          audioAi.interactions.create({
+            model: 'gemini-3.8-flash-lite-tts',
+            input: [
+              {
+                type: 'text',
+                text: spokenText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: 'Clear, friendly, helpful retail shop assistant',
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [speechEntry],
+            },
+            store: false,
+          }),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error('TTS_UPSTREAM_TIMEOUT: Voice generation took too long.'));
+            }, 22_000);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    try {
+      let interaction;
+      try {
+        interaction = await runTts(isAmharic ? 'am-ET' : 'en-US');
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : '';
+        if (
+          isAmharic &&
+          !msg.includes('TTS_UPSTREAM_TIMEOUT') &&
+          (msg.includes('400') || msg.toLowerCase().includes('language') || msg.includes('INVALID_ARGUMENT'))
+        ) {
+          // Retry letting Gemini auto-detect language if am-ET locale tag is rejected
+          interaction = await runTts(undefined);
+        } else {
+          throw firstErr;
+        }
+      }
+
+      // Unary default is a complete WAV file (24kHz, mono, 16-bit, RIFF header included).
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'Voice service returned no audio.' });
+        return;
+      }
+
+      const wavBuffer = Buffer.from(audio.data, 'base64');
+      res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMessage =
+        error instanceof Error ? error.message : 'Failed to generate assistant speech.';
+      const statusCode = errMessage.includes('TTS_UPSTREAM_TIMEOUT')
+        ? 504
+        : errMessage.includes('429') || errMessage.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : errMessage.includes('403') || errMessage.includes('PERMISSION_DENIED')
+        ? 403
+        : 500;
+      res.status(statusCode).json({ error: errMessage });
     }
   });
 
@@ -190,6 +343,9 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
+      app.use('/api', (_req: Request, res: Response) => {
+        res.status(404).json({ error: 'API route not found.' });
+      });
       app.get('*', (_req: Request, res: Response) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });

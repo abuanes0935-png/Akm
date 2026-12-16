@@ -27,8 +27,11 @@ export const CustomersPage: React.FC = () => {
   const [deletingCustomer, setDeletingCustomer] = useState<Customer | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const defaultBranchId =
+    activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
+
   const [form, setForm] = useState({
-    branchId: branches[0]?.id ?? '',
+    branchId: defaultBranchId,
     name: '',
     phone: '',
     email: '',
@@ -41,9 +44,9 @@ export const CustomersPage: React.FC = () => {
     setForm((prev) =>
       branches.some((b) => b.id === prev.branchId)
         ? prev
-        : { ...prev, branchId: branches[0]?.id ?? '' }
+        : { ...prev, branchId: defaultBranchId }
     );
-  }, [branches]);
+  }, [branches, defaultBranchId]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -57,7 +60,7 @@ export const CustomersPage: React.FC = () => {
   const openCreateModal = () => {
     setEditingCustomer(null);
     setForm({
-      branchId: branches[0]?.id ?? '',
+      branchId: defaultBranchId,
       name: '',
       phone: '',
       email: '',
@@ -96,7 +99,7 @@ export const CustomersPage: React.FC = () => {
       });
     } else {
       await addCustomer({
-        branchId: form.branchId || branches[0]?.id || 'branch-main',
+        branchId: form.branchId || defaultBranchId || 'branch-main',
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim() || undefined,
@@ -108,7 +111,7 @@ export const CustomersPage: React.FC = () => {
     }
     setEditingCustomer(null);
     setForm({
-      branchId: branches[0]?.id ?? '',
+      branchId: defaultBranchId,
       name: '',
       phone: '',
       email: '',
@@ -144,7 +147,7 @@ export const CustomersPage: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {isAm ? 'ደንበኛ ጨምር' : 'Add Customer'}
@@ -163,65 +166,118 @@ export const CustomersPage: React.FC = () => {
         />
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
-                <th className="px-4 py-3">{isAm ? 'ስልክ / አድራሻ' : 'Phone / Address'}</th>
-                <th className="px-4 py-3 text-right">{isAm ? 'የብድር ገደብ' : 'Credit Limit'}</th>
-                <th className="px-4 py-3 text-right">{isAm ? 'ያልተከፈለ ዕዳ' : 'Outstanding Debt'}</th>
-                <th className="px-5 py-3 text-right">{t.common.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((c) => (
-                <tr key={c.id} className="hover:bg-slate-50/70">
-                  <td className="px-5 py-3.5">
-                    <p className="font-medium text-slate-900">{c.name}</p>
-                    <p className="text-xs text-slate-500">{c.notes ?? c.email ?? '-'}</p>
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <p className="font-mono text-xs text-slate-800">{c.phone}</p>
-                    <p className="text-xs text-slate-500">{c.address}</p>
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
-                    {formatETB(c.creditLimit, language)}
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
-                    <span className={c.outstandingDebt > 0 ? 'text-red-700' : 'text-emerald-700'}>
-                      {formatETB(c.outstandingDebt, language)}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(c)}
-                        aria-label={`${t.common.edit} ${c.name}`}
-                        title={t.common.edit}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingCustomer(c)}
-                        aria-label={`${t.common.delete} ${c.name}`}
-                        title={t.common.delete}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ምንም ደንበኛ አልተገኘም።' : 'No customers found.'}
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {filtered.map((c) => (
+              <div key={c.id} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">{c.name}</p>
+                    <p className="font-mono text-xs text-slate-700">{c.phone}</p>
+                    <p className="truncate text-xs text-slate-500">{c.address}</p>
+                  </div>
+                  <div className="inline-flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(c)}
+                      aria-label={`${t.common.edit} ${c.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingCustomer(c)}
+                      aria-label={`${t.common.delete} ${c.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                  <span className="text-slate-500">
+                    {isAm ? 'ገደብ' : 'Limit'}:{' '}
+                    <span className="font-mono text-slate-700">{formatETB(c.creditLimit, language)}</span>
+                  </span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      c.outstandingDebt > 0 ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {isAm ? 'ዕዳ' : 'Debt'}: {formatETB(c.outstandingDebt, language)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ስልክ / አድራሻ' : 'Phone / Address'}</th>
+                    <th className="px-4 py-3 text-right">{isAm ? 'የብድር ገደብ' : 'Credit Limit'}</th>
+                    <th className="px-4 py-3 text-right">{isAm ? 'ያልተከፈለ ዕዳ' : 'Outstanding Debt'}</th>
+                    <th className="px-5 py-3 text-right">{t.common.actions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-medium text-slate-900">{c.name}</p>
+                        <p className="text-xs text-slate-500">{c.notes ?? c.email ?? '-'}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-mono text-xs text-slate-800">{c.phone}</p>
+                        <p className="text-xs text-slate-500">{c.address}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
+                        {formatETB(c.creditLimit, language)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
+                        <span className={c.outstandingDebt > 0 ? 'text-red-700' : 'text-emerald-700'}>
+                          {formatETB(c.outstandingDebt, language)}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(c)}
+                            aria-label={`${t.common.edit} ${c.name}`}
+                            title={t.common.edit}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingCustomer(c)}
+                            aria-label={`${t.common.delete} ${c.name}`}
+                            title={t.common.delete}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal
         open={modalOpen}
@@ -251,7 +307,7 @@ export const CustomersPage: React.FC = () => {
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ስልክ' : 'Phone'}</label>
               <input
                 required
-                type="text"
+                type="tel"
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 placeholder="+251 9..."

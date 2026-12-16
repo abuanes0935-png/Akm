@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getImeiStatusLabel, getWarrantyStatusLabel, translations } from '../i18n/translations';
@@ -11,6 +11,7 @@ export const WarrantyPage: React.FC = () => {
   const {
     language,
     persistenceMode,
+    activeBranchId,
     warranties,
     products,
     imeiUnits,
@@ -23,8 +24,11 @@ export const WarrantyPage: React.FC = () => {
   const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
 
+  const defaultBranchId =
+    activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
+
   const [form, setForm] = useState({
-    branchId: branches[0]?.id ?? '',
+    branchId: defaultBranchId,
     productId: products[0]?.id ?? '',
     imeiUnitId: '',
     customerId: customers[0]?.id ?? '',
@@ -35,18 +39,35 @@ export const WarrantyPage: React.FC = () => {
   useEffect(() => {
     setForm((prev) => ({
       ...prev,
-      branchId: branches.some((b) => b.id === prev.branchId) ? prev.branchId : branches[0]?.id ?? '',
+      branchId: branches.some((b) => b.id === prev.branchId) ? prev.branchId : defaultBranchId,
       productId: products.some((p) => p.id === prev.productId) ? prev.productId : products[0]?.id ?? '',
       customerId: customers.some((c) => c.id === prev.customerId) ? prev.customerId : customers[0]?.id ?? '',
     }));
-  }, [branches, products, customers]);
+  }, [branches, defaultBranchId, products, customers]);
+
+  const visibleWarranties = useMemo(
+    () => warranties.filter((w) => activeBranchId === 'all' || w.branchId === activeBranchId),
+    [warranties, activeBranchId]
+  );
+
+  const openCreateModal = () => {
+    setForm({
+      branchId: defaultBranchId,
+      productId: products[0]?.id ?? '',
+      imeiUnitId: '',
+      customerId: customers[0]?.id ?? '',
+      issueDescription: '',
+      warrantyExpiry: new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
+    });
+    setModalOpen(true);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.productId || !form.customerId) return;
     const matchedUnit = imeiUnits.find((u) => u.id === form.imeiUnitId);
     addWarrantyClaim({
-      branchId: form.branchId || branches[0]?.id || 'branch-main',
+      branchId: form.branchId || defaultBranchId || 'branch-main',
       productId: form.productId,
       imeiUnitId: matchedUnit?.id,
       imei1: matchedUnit?.imei1,
@@ -62,7 +83,7 @@ export const WarrantyPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        meta={`${warranties.length} ${t.common.totalCount}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
+        meta={`${visibleWarranties.length} ${t.common.totalCount}${persistenceMode === 'demo' ? ` · ${t.demoRecordBadge}` : ''}`}
         title={t.pages.warranty}
         subtitle={
           isAm
@@ -72,8 +93,8 @@ export const WarrantyPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            onClick={openCreateModal}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {isAm ? 'አዲስ የዋስትና ጥያቄ' : 'New Warranty Claim'}
@@ -81,59 +102,104 @@ export const WarrantyPage: React.FC = () => {
         }
       />
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'ጥያቄ #' : 'Claim #'}</th>
-                <th className="px-4 py-3">{isAm ? 'ስልክ እና IMEI' : 'Device & IMEI'}</th>
-                <th className="px-4 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
-                <th className="px-4 py-3">{isAm ? 'ችግሩ' : 'Issue'}</th>
-                <th className="px-4 py-3">{isAm ? 'የሚያበቃበት ቀን' : 'Expires'}</th>
-                <th className="px-5 py-3">{t.common.status}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {warranties.map((w) => {
-                const prod = products.find((p) => p.id === w.productId)?.name ?? '-';
-                const cust = customers.find((c) => c.id === w.customerId)?.name ?? '-';
-                return (
-                  <tr key={w.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-slate-900">
-                      {w.claimNumber}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-medium text-slate-900">{prod}</p>
-                      <p className="font-mono text-xs text-slate-500">
+      {visibleWarranties.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ገና የተመዘገበ የዋስትና ጥያቄ የለም።' : 'No warranty claims logged yet.'}
+        </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {visibleWarranties.map((w) => {
+              const prod = products.find((p) => p.id === w.productId)?.name ?? '-';
+              const cust = customers.find((c) => c.id === w.customerId)?.name ?? '-';
+              return (
+                <div key={w.id} className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-semibold text-blue-700">{w.claimNumber}</p>
+                      <p className="truncate text-sm font-semibold text-slate-900">{prod}</p>
+                      <p className="break-all font-mono text-[11px] text-slate-500">
                         {w.imei1 ? `IMEI: ${w.imei1}` : (isAm ? 'ተጨማሪ ዕቃ / ያለ IMEI' : 'Accessory / Non-IMEI')}
                       </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-700">{cust}</td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{w.issueDescription}</td>
-                    <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                    </div>
+                    <span className="shrink-0 text-[11px] text-slate-500">
                       {formatDateShort(w.warrantyExpiry, language)}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <select
-                        aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
-                        value={w.status}
-                        onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
-                      >
-                        <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
-                        <option value="diagnosing">{getWarrantyStatusLabel('diagnosing', language)}</option>
-                        <option value="supplier_rma">{getWarrantyStatusLabel('supplier_rma', language)}</option>
-                        <option value="resolved">{getWarrantyStatusLabel('resolved', language)}</option>
-                      </select>
-                    </td>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    <span className="font-medium text-slate-900">{cust}:</span> {w.issueDescription}
+                  </p>
+                  <select
+                    aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
+                    value={w.status}
+                    onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
+                    className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800"
+                  >
+                    <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
+                    <option value="diagnosing">{getWarrantyStatusLabel('diagnosing', language)}</option>
+                    <option value="supplier_rma">{getWarrantyStatusLabel('supplier_rma', language)}</option>
+                    <option value="resolved">{getWarrantyStatusLabel('resolved', language)}</option>
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'ጥያቄ #' : 'Claim #'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ስልክ እና IMEI' : 'Device & IMEI'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ችግሩ' : 'Issue'}</th>
+                    <th className="px-4 py-3">{isAm ? 'የሚያበቃበት ቀን' : 'Expires'}</th>
+                    <th className="px-5 py-3">{t.common.status}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleWarranties.map((w) => {
+                    const prod = products.find((p) => p.id === w.productId)?.name ?? '-';
+                    const cust = customers.find((c) => c.id === w.customerId)?.name ?? '-';
+                    return (
+                      <tr key={w.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5 font-mono text-xs font-semibold text-slate-900">
+                          {w.claimNumber}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="font-medium text-slate-900">{prod}</p>
+                          <p className="font-mono text-xs text-slate-500">
+                            {w.imei1 ? `IMEI: ${w.imei1}` : (isAm ? 'ተጨማሪ ዕቃ / ያለ IMEI' : 'Accessory / Non-IMEI')}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-700">{cust}</td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600">{w.issueDescription}</td>
+                        <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                          {formatDateShort(w.warrantyExpiry, language)}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <select
+                            aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
+                            value={w.status}
+                            onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
+                          >
+                            <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
+                            <option value="diagnosing">{getWarrantyStatusLabel('diagnosing', language)}</option>
+                            <option value="supplier_rma">{getWarrantyStatusLabel('supplier_rma', language)}</option>
+                            <option value="resolved">{getWarrantyStatusLabel('resolved', language)}</option>
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={isAm ? 'የዋስትና ጥያቄ መዝግብ' : 'Log Warranty Claim'}>
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -183,6 +249,36 @@ export const WarrantyPage: React.FC = () => {
                   </option>
                 ))}
             </select>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {branches.length > 1 && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">{t.common.branch}</label>
+                <select
+                  value={form.branchId}
+                  onChange={(e) => setForm({ ...form, branchId: e.target.value })}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className={branches.length > 1 ? '' : 'sm:col-span-2'}>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                {isAm ? 'ዋስትና የሚያበቃበት ቀን' : 'Warranty Expiry Date'}
+              </label>
+              <input
+                type="date"
+                required
+                value={form.warrantyExpiry}
+                onChange={(e) => setForm({ ...form, warrantyExpiry: e.target.value })}
+                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">

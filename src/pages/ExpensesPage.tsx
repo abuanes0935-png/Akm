@@ -28,8 +28,11 @@ export const ExpensesPage: React.FC = () => {
   const [deletingExpense, setDeletingExpense] = useState<Expense | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const defaultBranchId =
+    activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
+
   const [form, setForm] = useState({
-    branchId: branches[0]?.id ?? '',
+    branchId: defaultBranchId,
     title: '',
     category: 'utilities' as ExpenseCategory,
     amount: '',
@@ -41,9 +44,9 @@ export const ExpensesPage: React.FC = () => {
     setForm((prev) =>
       branches.some((b) => b.id === prev.branchId)
         ? prev
-        : { ...prev, branchId: branches[0]?.id ?? '' }
+        : { ...prev, branchId: defaultBranchId }
     );
-  }, [branches]);
+  }, [branches, defaultBranchId]);
 
   const visibleExpenses = useMemo(
     () => expenses.filter((e) => activeBranchId === 'all' || e.branchId === activeBranchId),
@@ -55,7 +58,7 @@ export const ExpensesPage: React.FC = () => {
   const openCreateModal = () => {
     setEditingExpense(null);
     setForm({
-      branchId: branches[0]?.id ?? '',
+      branchId: defaultBranchId,
       title: '',
       category: 'utilities',
       amount: '',
@@ -81,11 +84,13 @@ export const ExpensesPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) return;
+    const parsedAmount = Number(form.amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return;
     const payload = {
-      branchId: form.branchId || branches[0]?.id || 'branch-main',
+      branchId: form.branchId || defaultBranchId || 'branch-main',
       title: form.title.trim(),
       category: form.category,
-      amount: Math.max(1, Number(form.amount) || 1),
+      amount: Math.max(0.01, Math.round(parsedAmount * 100) / 100),
       date: editingExpense ? editingExpense.date : new Date().toISOString(),
       paidBy: form.paidBy,
       note: form.note.trim() || undefined,
@@ -125,7 +130,7 @@ export const ExpensesPage: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {isAm ? 'ወጪ መዝግብ' : 'Record Expense'}
@@ -133,7 +138,7 @@ export const ExpensesPage: React.FC = () => {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <MetricCard
           label={isAm ? 'ጠቅላላ የተመዘገቡ ወጪዎች' : 'Total Recorded Expenses'}
           value={formatETB(totalExpenses, language)}
@@ -144,64 +149,112 @@ export const ExpensesPage: React.FC = () => {
         />
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'መግለጫ' : 'Description'}</th>
-                <th className="px-4 py-3">{isAm ? 'ምድብ' : 'Category'}</th>
-                <th className="px-4 py-3">{isAm ? 'የተከፈለበት' : 'Paid By'}</th>
-                <th className="px-4 py-3">{t.common.date}</th>
-                <th className="px-4 py-3 text-right">{t.common.amount}</th>
-                <th className="px-5 py-3 text-right">{t.common.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {visibleExpenses.map((exp) => (
-                <tr key={exp.id} className="hover:bg-slate-50/70">
-                  <td className="px-5 py-3.5">
-                    <p className="font-medium text-slate-900">{exp.title}</p>
-                    {exp.note && <p className="text-xs text-slate-500">{exp.note}</p>}
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-700">
-                    {getExpenseCategoryLabel(exp.category, language)}
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-600">{exp.paidBy}</td>
-                  <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                    {formatDateShort(exp.date, language)}
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                    {formatETB(exp.amount, language)}
-                  </td>
-                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(exp)}
-                        aria-label={`${t.common.edit} ${exp.title}`}
-                        title={t.common.edit}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingExpense(exp)}
-                        aria-label={`${t.common.delete} ${exp.title}`}
-                        title={t.common.delete}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {visibleExpenses.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ገና የተመዘገበ ወጪ የለም።' : 'No expenses recorded yet.'}
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {visibleExpenses.map((exp) => (
+              <div key={exp.id} className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">{exp.title}</p>
+                    <p className="text-xs text-slate-500">
+                      {getExpenseCategoryLabel(exp.category, language)} · {exp.paidBy}
+                    </p>
+                    {exp.note && <p className="mt-0.5 text-xs text-slate-500">{exp.note}</p>}
+                  </div>
+                  <div className="inline-flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(exp)}
+                      aria-label={`${t.common.edit} ${exp.title}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingExpense(exp)}
+                      aria-label={`${t.common.delete} ${exp.title}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
+                  <span className="text-slate-500">{formatDateShort(exp.date, language)}</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {formatETB(exp.amount, language)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'መግለጫ' : 'Description'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ምድብ' : 'Category'}</th>
+                    <th className="px-4 py-3">{isAm ? 'የተከፈለበት' : 'Paid By'}</th>
+                    <th className="px-4 py-3">{t.common.date}</th>
+                    <th className="px-4 py-3 text-right">{t.common.amount}</th>
+                    <th className="px-5 py-3 text-right">{t.common.actions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleExpenses.map((exp) => (
+                    <tr key={exp.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-medium text-slate-900">{exp.title}</p>
+                        {exp.note && <p className="text-xs text-slate-500">{exp.note}</p>}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        {getExpenseCategoryLabel(exp.category, language)}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">{exp.paidBy}</td>
+                      <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                        {formatDateShort(exp.date, language)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {formatETB(exp.amount, language)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(exp)}
+                            aria-label={`${t.common.edit} ${exp.title}`}
+                            title={t.common.edit}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingExpense(exp)}
+                            aria-label={`${t.common.delete} ${exp.title}`}
+                            title={t.common.delete}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal
         open={modalOpen}
@@ -251,7 +304,8 @@ export const ExpensesPage: React.FC = () => {
               <input
                 required
                 type="number"
-                min={1}
+                step="any"
+                min={0.01}
                 value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"

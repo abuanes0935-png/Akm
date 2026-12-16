@@ -38,6 +38,7 @@ export const UsersPermissionsPage: React.FC = () => {
   const {
     language,
     persistenceMode,
+    activeBranchId,
     users,
     branches,
     toggleUserActive,
@@ -63,24 +64,27 @@ export const UsersPermissionsPage: React.FC = () => {
   } | null>(null);
   const [copiedInModal, setCopiedInModal] = useState(false);
 
+  const defaultBranchId =
+    activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
+
   const [form, setForm] = useState({
     name: '',
     email: '',
     role: 'cashier' as UserRole,
-    branchId: branches[0]?.id ?? '',
+    branchId: defaultBranchId,
   });
 
   useEffect(() => {
     setForm((prev) =>
       branches.some((b) => b.id === prev.branchId)
         ? prev
-        : { ...prev, branchId: branches[0]?.id ?? '' }
+        : { ...prev, branchId: defaultBranchId }
     );
-  }, [branches]);
+  }, [branches, defaultBranchId]);
 
   const openCreateModal = () => {
     setEditingUser(null);
-    setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+    setForm({ name: '', email: '', role: 'cashier', branchId: defaultBranchId });
     setModalOpen(true);
   };
 
@@ -126,23 +130,23 @@ export const UsersPermissionsPage: React.FC = () => {
           name: form.name.trim(),
           email: form.email.trim(),
           role: form.role,
-          branchId: form.branchId || branches[0]?.id || 'branch-main',
+          branchId: form.branchId || defaultBranchId || 'branch-main',
           active: editingUser.active,
         });
         setEditingUser(null);
-        setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+        setForm({ name: '', email: '', role: 'cashier', branchId: defaultBranchId });
         setModalOpen(false);
       } else {
         const created = await addUser({
           name: form.name.trim(),
           email: form.email.trim(),
           role: form.role,
-          branchId: form.branchId || branches[0]?.id || 'branch-main',
+          branchId: form.branchId || defaultBranchId || 'branch-main',
           active: true,
         });
         const code = created.inviteCode || (await ensureStaffInvite(created.id));
         setEditingUser(null);
-        setForm({ name: '', email: '', role: 'cashier', branchId: branches[0]?.id ?? '' });
+        setForm({ name: '', email: '', role: 'cashier', branchId: defaultBranchId });
         setModalOpen(false);
         if (code) {
           const url = getStaffInviteUrl(code);
@@ -190,7 +194,7 @@ export const UsersPermissionsPage: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {isAm ? 'ሰራተኛ ጨምር' : 'Add Staff Member'}
@@ -198,91 +202,167 @@ export const UsersPermissionsPage: React.FC = () => {
         }
       />
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'ሰራተኛ' : 'Staff Member'}</th>
-                <th className="px-4 py-3">{isAm ? 'ሚና' : 'Role'}</th>
-                <th className="px-4 py-3">{t.common.branch}</th>
-                <th className="px-4 py-3">{t.common.status}</th>
-                <th className="px-5 py-3 text-right">{t.common.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {users.map((u) => {
-                const branch = branches.find((b) => b.id === u.branchId)?.name ?? '-';
-                const isCopied = copiedUserId === u.id;
-                const isLoadingInvite = inviteLoadingId === u.id;
-                return (
-                  <tr key={u.id}>
-                    <td className="px-5 py-3.5">
-                      <p className="font-medium text-slate-900">{u.name}</p>
-                      <p className="text-xs text-slate-500">{u.email}</p>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs font-medium text-slate-700">
-                      {getRoleLabel(u.role, language)}
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{branch}</td>
-                    <td className="px-4 py-3.5 text-xs font-medium">
-                      <span className={u.active ? 'text-emerald-700' : 'text-slate-400'}>
-                        {u.active ? (isAm ? 'ንቁ' : 'Active') : (isAm ? 'ታግዷል' : 'Suspended')}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isLoadingInvite}
-                          onClick={() => void handleCopyInvite(u)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                            isCopied
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                              : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
-                          }`}
-                        >
-                          {isCopied ? (
-                            <Check className="h-3.5 w-3.5" />
-                          ) : (
-                            <Link2 className="h-3.5 w-3.5" />
-                          )}
-                          <span>{isCopied ? t.invite.copied : t.invite.copyLink}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void toggleUserActive(u.id)}
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          {u.active ? (isAm ? 'አግድ' : 'Suspend') : (isAm ? 'አንቃ' : 'Activate')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(u)}
-                          aria-label={`${t.common.edit} ${u.name}`}
-                          title={t.common.edit}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingUser(u)}
-                          aria-label={`${t.common.delete} ${u.name}`}
-                          title={t.common.delete}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      {users.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ገና የተመዘገበ ሰራተኛ የለም።' : 'No staff members added yet.'}
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {users.map((u) => {
+              const branch = branches.find((b) => b.id === u.branchId)?.name ?? '-';
+              const isCopied = copiedUserId === u.id;
+              const isLoadingInvite = inviteLoadingId === u.id;
+              return (
+                <div key={u.id} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">{u.name}</p>
+                      <p className="truncate text-xs text-slate-500">{u.email}</p>
+                      <p className="mt-1 text-xs text-slate-700">
+                        {getRoleLabel(u.role, language)} · {branch}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium ${
+                        u.active
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {u.active ? (isAm ? 'ንቁ' : 'Active') : (isAm ? 'ታግዷል' : 'Suspended')}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+                    <button
+                      type="button"
+                      disabled={isLoadingInvite}
+                      onClick={() => void handleCopyInvite(u)}
+                      className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                        isCopied
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                          : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
+                      }`}
+                    >
+                      {isCopied ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                      <span>{isCopied ? t.invite.copied : t.invite.copyLink}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleUserActive(u.id)}
+                      className="min-h-[40px] rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {u.active ? (isAm ? 'አግድ' : 'Suspend') : (isAm ? 'አንቃ' : 'Activate')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(u)}
+                      aria-label={`${t.common.edit} ${u.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingUser(u)}
+                      aria-label={`${t.common.delete} ${u.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'ሰራተኛ' : 'Staff Member'}</th>
+                    <th className="px-4 py-3">{isAm ? 'ሚና' : 'Role'}</th>
+                    <th className="px-4 py-3">{t.common.branch}</th>
+                    <th className="px-4 py-3">{t.common.status}</th>
+                    <th className="px-5 py-3 text-right">{t.common.actions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {users.map((u) => {
+                    const branch = branches.find((b) => b.id === u.branchId)?.name ?? '-';
+                    const isCopied = copiedUserId === u.id;
+                    const isLoadingInvite = inviteLoadingId === u.id;
+                    return (
+                      <tr key={u.id}>
+                        <td className="px-5 py-3.5">
+                          <p className="font-medium text-slate-900">{u.name}</p>
+                          <p className="text-xs text-slate-500">{u.email}</p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium text-slate-700">
+                          {getRoleLabel(u.role, language)}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600">{branch}</td>
+                        <td className="px-4 py-3.5 text-xs font-medium">
+                          <span className={u.active ? 'text-emerald-700' : 'text-slate-400'}>
+                            {u.active ? (isAm ? 'ንቁ' : 'Active') : (isAm ? 'ታግዷል' : 'Suspended')}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isLoadingInvite}
+                              onClick={() => void handleCopyInvite(u)}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                isCopied
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                  : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <Check className="h-3.5 w-3.5" />
+                              ) : (
+                                <Link2 className="h-3.5 w-3.5" />
+                              )}
+                              <span>{isCopied ? t.invite.copied : t.invite.copyLink}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void toggleUserActive(u.id)}
+                              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              {u.active ? (isAm ? 'አግድ' : 'Suspend') : (isAm ? 'አንቃ' : 'Activate')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(u)}
+                              aria-label={`${t.common.edit} ${u.name}`}
+                              title={t.common.edit}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingUser(u)}
+                              aria-label={`${t.common.delete} ${u.name}`}
+                              title={t.common.delete}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Role Permission Matrix */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -295,21 +375,21 @@ export const UsersPermissionsPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'ፍቃድ / ተግባር' : 'Capability'}</th>
-                <th className="px-4 py-3 text-center">{getRoleLabel('owner', language)}</th>
-                <th className="px-4 py-3 text-center">{getRoleLabel('manager', language)}</th>
-                <th className="px-4 py-3 text-center">{getRoleLabel('cashier', language)}</th>
-                <th className="px-4 py-3 text-center">{getRoleLabel('inventory_clerk', language)}</th>
+                <th className="px-3 py-3 sm:px-5">{isAm ? 'ፍቃድ / ተግባር' : 'Capability'}</th>
+                <th className="px-2.5 py-3 text-center sm:px-4">{getRoleLabel('owner', language)}</th>
+                <th className="px-2.5 py-3 text-center sm:px-4">{getRoleLabel('manager', language)}</th>
+                <th className="px-2.5 py-3 text-center sm:px-4">{getRoleLabel('cashier', language)}</th>
+                <th className="px-2.5 py-3 text-center sm:px-4">{getRoleLabel('inventory_clerk', language)}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {ROLE_MATRIX.map((row) => (
                 <tr key={row.capabilityEn}>
-                  <td className="px-5 py-3 text-xs font-medium text-slate-800">
+                  <td className="px-3 py-3 text-xs font-medium text-slate-800 sm:px-5">
                     {isAm ? row.capabilityAm : row.capabilityEn}
                   </td>
                   {(['owner', 'manager', 'cashier', 'inventory_clerk'] as const).map((role) => (
-                    <td key={role} className="px-4 py-3 text-center">
+                    <td key={role} className="px-2.5 py-3 text-center sm:px-4">
                       {row[role] ? (
                         <Check className="mx-auto h-4 w-4 text-emerald-700" />
                       ) : (
@@ -359,7 +439,7 @@ export const UsersPermissionsPage: React.FC = () => {
               className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ሚና' : 'Role'}</label>
               <select
@@ -431,18 +511,18 @@ export const UsersPermissionsPage: React.FC = () => {
               <label className="mb-1.5 block text-xs font-medium text-slate-700">
                 {t.invite.linkLabel}
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   type="text"
                   readOnly
                   value={inviteShareTarget.url}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-800"
+                  className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-800"
                 />
                 <button
                   type="button"
                   onClick={() => void handleCopyInModal()}
-                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
                     copiedInModal
                       ? 'bg-emerald-600 text-white'
                       : 'bg-blue-600 text-white hover:bg-blue-700'

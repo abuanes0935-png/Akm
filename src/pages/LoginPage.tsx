@@ -3,6 +3,8 @@ import { Check, Copy, ExternalLink, Globe, Link2, Smartphone } from 'lucide-reac
 import firebaseConfig from '../../firebase-applet-config.json';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getRoleLabel, translations } from '../i18n/translations';
+import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
+import { OfflineIndicator } from '../components/pwa/OfflineIndicator';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -64,7 +66,9 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#0F172A] lg:flex-row">
+    <div className="flex min-h-dvh flex-col bg-[#0F172A]">
+      <OfflineIndicator />
+      <div className="flex flex-1 flex-col lg:flex-row">
       {/* Left Brand / Navy Panel */}
       <div className="flex flex-col justify-between p-5 text-white sm:p-8 lg:w-5/12 lg:p-12">
         <div className="flex items-center justify-between">
@@ -130,6 +134,9 @@ export const LoginPage: React.FC = () => {
               </dd>
             </div>
           </dl>
+          <div className="mt-5 max-w-xs sm:mt-6">
+            <PWAInstallButton variant="login" showAlways />
+          </div>
         </div>
 
         <p className="hidden text-xs text-slate-400 sm:block">{lt.phase1Notice}</p>
@@ -262,6 +269,7 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
         </div>
+      </div>
       </div>
     </div>
   );

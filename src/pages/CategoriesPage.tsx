@@ -170,7 +170,7 @@ export const CategoriesPage: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             {t.common.add} {t.pages.categories}
@@ -192,7 +192,7 @@ export const CategoriesPage: React.FC = () => {
                 type="button"
                 disabled={addingPresetKey === preset.nameEn}
                 onClick={() => void handleAddPreset(preset)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-400 hover:bg-blue-50 disabled:opacity-60"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-400 hover:bg-blue-50 disabled:opacity-60"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{language === 'am' ? preset.nameAm : preset.nameEn}</span>
@@ -202,65 +202,122 @@ export const CategoriesPage: React.FC = () => {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3">{isAm ? 'ምድብ (EN / አማ)' : 'Category (EN / አማ)'}</th>
-                <th className="px-5 py-3">{t.products.trackingMode}</th>
-                <th className="px-5 py-3">{isAm ? 'መግለጫ' : 'Description'}</th>
-                <th className="px-5 py-3 text-right">{t.pages.products}</th>
-                <th className="px-5 py-3 text-right">{t.common.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {categories.map((cat) => {
-                const count = products.filter((p) => p.categoryId === cat.id).length;
-                return (
-                  <tr key={cat.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5">
-                      <p className="font-medium text-slate-900">{isAm ? cat.nameAm : cat.nameEn}</p>
-                      <p className="text-xs text-slate-500">{isAm ? cat.nameEn : cat.nameAm}</p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs font-medium text-slate-700">
+      {categories.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          {isAm ? 'ገና የተመዘገበ ምድብ የለም።' : 'No categories configured yet.'}
+        </div>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {categories.map((cat) => {
+              const count = products.filter((p) => p.categoryId === cat.id).length;
+              return (
+                <div key={cat.id} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">
+                        {isAm ? cat.nameAm : cat.nameEn}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        {isAm ? cat.nameEn : cat.nameAm}
+                      </p>
+                    </div>
+                    <div className="inline-flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(cat)}
+                        aria-label={`${t.common.edit} ${cat.nameEn}`}
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingCategory(cat)}
+                        aria-label={`${t.common.delete} ${cat.nameEn}`}
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  {cat.description && <p className="text-xs text-slate-600">{cat.description}</p>}
+                  <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
+                    <span className="text-slate-600">
                       {cat.trackingType === 'imei'
                         ? t.products.imeiTracked
                         : t.products.quantityTracked}
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-600">{cat.description}</td>
-                    <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                      {count}
-                    </td>
-                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(cat)}
-                          aria-label={`${t.common.edit} ${cat.nameEn}`}
-                          title={t.common.edit}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingCategory(cat)}
-                          aria-label={`${t.common.delete} ${cat.nameEn}`}
-                          title={t.common.delete}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {count} {t.pages.products}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
+                    <th className="px-5 py-3">{isAm ? 'ምድብ (EN / አማ)' : 'Category (EN / አማ)'}</th>
+                    <th className="px-5 py-3">{t.products.trackingMode}</th>
+                    <th className="px-5 py-3">{isAm ? 'መግለጫ' : 'Description'}</th>
+                    <th className="px-5 py-3 text-right">{t.pages.products}</th>
+                    <th className="px-5 py-3 text-right">{t.common.actions}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {categories.map((cat) => {
+                    const count = products.filter((p) => p.categoryId === cat.id).length;
+                    return (
+                      <tr key={cat.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5">
+                          <p className="font-medium text-slate-900">{isAm ? cat.nameAm : cat.nameEn}</p>
+                          <p className="text-xs text-slate-500">{isAm ? cat.nameEn : cat.nameAm}</p>
+                        </td>
+                        <td className="px-5 py-3.5 text-xs font-medium text-slate-700">
+                          {cat.trackingType === 'imei'
+                            ? t.products.imeiTracked
+                            : t.products.quantityTracked}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-slate-600">{cat.description}</td>
+                        <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                          {count}
+                        </td>
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(cat)}
+                              aria-label={`${t.common.edit} ${cat.nameEn}`}
+                              title={t.common.edit}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingCategory(cat)}
+                              aria-label={`${t.common.delete} ${cat.nameEn}`}
+                              title={t.common.delete}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal
         open={modalOpen}
