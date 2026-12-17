@@ -31,8 +31,14 @@ function detectInIframe(): boolean {
   }
 }
 
+type PwaWindow = Window & {
+  __abDeferredInstallPrompt?: BeforeInstallPromptEvent | null;
+};
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    typeof window !== 'undefined' ? (window as PwaWindow).__abDeferredInstallPrompt ?? null : null
+  );
   const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
   const [isIOS] = useState<boolean>(() => detectIOS());
   const [isInIframe] = useState<boolean>(() => detectInIframe());
@@ -40,22 +46,31 @@ export function usePWAInstall() {
   useEffect(() => {
     setIsInstalled(detectStandalone());
 
+    const earlyPrompt = (window as PwaWindow).__abDeferredInstallPrompt ?? null;
+    if (earlyPrompt) {
+      setDeferredPrompt(earlyPrompt);
+    }
+
     const mediaQuery = window.matchMedia?.('(display-mode: standalone)');
     const handleDisplayModeChange = (e: MediaQueryListEvent) => {
       if (e.matches) {
         setIsInstalled(true);
         setDeferredPrompt(null);
+        (window as PwaWindow).__abDeferredInstallPrompt = null;
       }
     };
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      const promptEvent = e as BeforeInstallPromptEvent;
+      (window as PwaWindow).__abDeferredInstallPrompt = promptEvent;
+      setDeferredPrompt(promptEvent);
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
+      (window as PwaWindow).__abDeferredInstallPrompt = null;
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -70,17 +85,22 @@ export function usePWAInstall() {
   }, []);
 
   const install = useCallback(async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
+    const promptEvent =
+      deferredPrompt ?? (typeof window !== 'undefined' ? (window as PwaWindow).__abDeferredInstallPrompt ?? null : null);
+    if (!promptEvent) return false;
     try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
       setDeferredPrompt(null);
+      (window as PwaWindow).__abDeferredInstallPrompt = null;
       if (outcome === 'accepted') {
         setIsInstalled(true);
         return true;
       }
       return false;
     } catch {
+      setDeferredPrompt(null);
+      (window as PwaWindow).__abDeferredInstallPrompt = null;
       return false;
     }
   }, [deferredPrompt]);

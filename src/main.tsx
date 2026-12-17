@@ -26,6 +26,55 @@ window.addEventListener('unhandledrejection', (event) => {
   renderBootFallback(reason);
 });
 
+interface EarlyBeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+const pwaWindow = window as Window & {
+  __abDeferredInstallPrompt?: EarlyBeforeInstallPromptEvent | null;
+};
+
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  pwaWindow.__abDeferredInstallPrompt = event as EarlyBeforeInstallPromptEvent;
+});
+
+window.addEventListener('appinstalled', () => {
+  pwaWindow.__abDeferredInstallPrompt = null;
+});
+
+if ('serviceWorker' in navigator) {
+  const registerPwaWorker = async () => {
+    try {
+      const isDev = import.meta.env.DEV;
+      const swUrl = isDev ? '/dev-sw.js?dev-sw' : './sw.js';
+      const swScope = isDev ? '/' : './';
+      const existing = await navigator.serviceWorker.getRegistrations();
+      for (const reg of existing) {
+        const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+        const isDevScript = scriptUrl.includes('dev-sw.js');
+        if (scriptUrl && isDev !== isDevScript) {
+          await reg.unregister().catch(() => {});
+        }
+      }
+      const registration = await navigator.serviceWorker.register(swUrl, {
+        scope: swScope,
+        type: 'classic',
+        updateViaCache: 'none',
+      });
+      void registration.update().catch(() => {});
+    } catch {
+      // Ignore registration failures inside restricted embedded previews
+    }
+  };
+  if (document.readyState === 'complete') {
+    void registerPwaWorker();
+  } else {
+    window.addEventListener('load', () => void registerPwaWorker(), { once: true });
+  }
+}
+
 try {
   if (rootEl) {
     createRoot(rootEl).render(<App />);

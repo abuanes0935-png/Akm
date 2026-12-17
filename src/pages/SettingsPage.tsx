@@ -4,6 +4,7 @@ import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
+import { BRAND_BADGE_SRC, BRAND_LOGO_SRC, BrandLogo } from '../components/ui/BrandLogo';
 
 export const SettingsPage: React.FC = () => {
   const {
@@ -98,6 +99,33 @@ export const SettingsPage: React.FC = () => {
     } finally {
       setBranchSaving(false);
     }
+  };
+
+  const handleDownloadLogo = async (url: string, filename: string, fallbackDataUrl: string) => {
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.startsWith('image/')) {
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+        return;
+      }
+    } catch {
+      // Fall back to inlined image below
+    }
+    const link = document.createElement('a');
+    link.href = fallbackDataUrl;
+    link.download = filename.replace(/\.png$/i, '.jpg');
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   return (
@@ -331,10 +359,9 @@ export const SettingsPage: React.FC = () => {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
             <div className="flex h-48 items-center justify-center bg-[#0A162E] p-4 sm:h-52">
-              <img
-                src="/pwa-512x512.png"
+              <BrandLogo
+                variant="icon"
                 alt={isAm ? 'የኤቢ ሞባይል ጥቁር ሰማያዊ አፕ ሎጎ' : 'AB Mobile dark app icon logo'}
-                referrerPolicy="no-referrer"
                 className="h-full w-auto max-w-full rounded-xl object-contain"
               />
             </div>
@@ -349,23 +376,22 @@ export const SettingsPage: React.FC = () => {
                     : 'Best for app icons, Telegram, WhatsApp, and social avatars.'}
                 </p>
               </div>
-              <a
-                href="/ab-mobile-logo.png"
-                download="ab-mobile-logo.png"
+              <button
+                type="button"
+                onClick={() => void handleDownloadLogo('./ab-mobile-logo.png', 'ab-mobile-logo.png', BRAND_LOGO_SRC)}
                 className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
                 <span>{isAm ? 'PNG አውርድ (1024×1024)' : 'Download PNG (1024×1024)'}</span>
-              </a>
+              </button>
             </div>
           </div>
 
           <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
             <div className="flex h-48 items-center justify-center border-b border-slate-100 bg-white p-4 sm:h-52">
-              <img
-                src="/ab-mobile-badge.png"
+              <BrandLogo
+                variant="badge"
                 alt={isAm ? 'የኤቢ ሞባይል ነጭ ዳራ የህትመት ሎጎ' : 'AB Mobile light print and receipt logo'}
-                referrerPolicy="no-referrer"
                 className="h-full w-auto max-w-full object-contain"
               />
             </div>
@@ -380,14 +406,14 @@ export const SettingsPage: React.FC = () => {
                     : 'Ideal for receipts, business cards, banners, and light backgrounds.'}
                 </p>
               </div>
-              <a
-                href="/ab-mobile-badge.png"
-                download="ab-mobile-badge.png"
+              <button
+                type="button"
+                onClick={() => void handleDownloadLogo('./ab-mobile-badge.png', 'ab-mobile-badge.png', BRAND_BADGE_SRC)}
                 className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
                 <span>{isAm ? 'PNG አውርድ (1024×1024)' : 'Download PNG (1024×1024)'}</span>
-              </a>
+              </button>
             </div>
           </div>
         </div>

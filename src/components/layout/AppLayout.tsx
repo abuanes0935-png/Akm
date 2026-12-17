@@ -32,6 +32,7 @@ import { getRoleLabel, translations } from '../../i18n/translations';
 import type { PageId } from '../../types/shop';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
+import { BrandLogo } from '../ui/BrandLogo';
 
 interface NavGroup {
   labelKey: keyof typeof translations.en.navGroups;
@@ -142,10 +143,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           onClick={() => handleNavigate('dashboard')}
           className="flex items-center gap-2.5 text-left focus-visible:outline-none"
         >
-          <img
-            src="/pwa-192x192.png"
+          <BrandLogo
+            variant="icon"
             alt="AB Mobile"
-            referrerPolicy="no-referrer"
             className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-700/80"
           />
           <span className="font-display text-sm font-semibold tracking-tight text-white whitespace-nowrap">
@@ -248,10 +248,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-2 text-sm">
-              <img
-                src="/pwa-192x192.png"
+              <BrandLogo
+                variant="icon"
                 alt="AB Mobile"
-                referrerPolicy="no-referrer"
                 className="h-7 w-7 shrink-0 rounded-md object-cover ring-1 ring-slate-200 lg:hidden"
               />
               <span className="hidden text-slate-400 sm:inline">{t.appName}</span>

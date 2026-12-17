@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Download, MoreVertical, Share, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, MoreVertical, Share, X } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { BrandLogo } from '../ui/BrandLogo';
 
 interface PWAInstallButtonProps {
   variant?: 'header' | 'sidebar' | 'login';
@@ -16,6 +17,19 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const isAm = language === 'am';
   const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+
+  const handleCopyUrl = async () => {
+    if (!currentUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      setCopiedUrl(false);
+    }
+  };
 
   if (isInstalled) {
     return null;
@@ -70,10 +84,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <img
-                  src="/pwa-192x192.png"
+                <BrandLogo
+                  variant="icon"
                   alt="AB Mobile"
-                  referrerPolicy="no-referrer"
                   className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-slate-200"
                 />
                 <div>
@@ -103,10 +116,33 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </div>
 
             {isInIframe && (
-              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
-                {isAm
-                  ? 'አፑን ለመጫን መጀመሪያ ሊንኩን በቀጥታ በ Chrome ወይም Safari ብራውዘር አዲስ ትር ላይ ይክፈቱት።'
-                  : 'Open the app link directly in its own Chrome or Safari browser tab first to install it.'}
+              <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
+                <p>
+                  {isAm
+                    ? 'በዚህ ቅድመ-ዕይታ ሳጥን ውስጥ ብራውዘር አፕ መጫን ስለማይፈቅድ፣ መጀመሪያ ከታች ያለውን ቁልፍ ተጭነው በቀጥታ በ Chrome ወይም Safari ይክፈቱት።'
+                    : 'Browsers block app installs inside embedded previews. Open this page directly in a Chrome or Safari tab first.'}
+                </p>
+                {currentUrl && (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    <a
+                      href={currentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      <span>{isAm ? 'በአዲስ ትር ክፈት' : 'Open in Browser'}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyUrl()}
+                      className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
+                    >
+                      {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedUrl ? (isAm ? 'ተቀድቷል' : 'Copied') : isAm ? 'ሊንክ ቅዳ' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

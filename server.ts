@@ -473,7 +473,7 @@ async function startServer() {
           stream: true,
           store: false,
         },
-        { maxRetries: 1, timeout: 12_000, signal: abortController.signal }
+        { maxRetries: 0, timeout: 11_000, signal: abortController.signal }
       );
 
       let emitted = 0;
@@ -515,7 +515,7 @@ async function startServer() {
       return;
     }
 
-    const built = buildChatPrompt((req.body ?? {}) as AiChatRequestBody);
+    const built = buildChatPrompt(parseRequestBody<AiChatRequestBody>(req.body));
     if (!built.message) {
       res.status(400).json({ error: 'Message is required.' });
       return;
@@ -530,7 +530,7 @@ async function startServer() {
           generation_config: { thinking_level: 'minimal' },
           store: false,
         },
-        { maxRetries: 1, timeout: 12_000 }
+        { maxRetries: 0, timeout: 12_000 }
       );
 
       const reply = interaction.output_text?.trim();
@@ -691,7 +691,7 @@ async function startServer() {
           stream: true,
           store: false,
         },
-        { maxRetries: 0, timeout: 14_000, signal: abortController.signal }
+        { maxRetries: 0, timeout: 9_000, signal: abortController.signal }
       );
 
       for await (const event of stream) {
@@ -709,6 +709,10 @@ async function startServer() {
         }
       }
     };
+
+    const ttsDeadline = setTimeout(() => {
+      abortController.abort();
+    }, 10_000);
 
     try {
       for (const model of models) {
@@ -761,6 +765,8 @@ async function startServer() {
           res.end();
         }
       }
+    } finally {
+      clearTimeout(ttsDeadline);
     }
   });
 
@@ -791,6 +797,14 @@ async function startServer() {
       return;
     }
 
+    const unaryAbort = new AbortController();
+    const unaryDeadline = setTimeout(() => unaryAbort.abort(), 10_000);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        unaryAbort.abort();
+      }
+    });
+
     const runTts = (
       model: string,
       speechLanguage?: string,
@@ -809,20 +823,23 @@ async function startServer() {
           generation_config: { speech_config: [speechEntry] },
           store: false,
         },
-        { maxRetries: 0, timeout: 14_000 }
+        { maxRetries: 0, timeout: 9_000, signal: unaryAbort.signal }
       );
     };
 
     let lastErrorMessage = 'Failed to generate assistant speech.';
     let sawRateLimit = false;
 
+    try {
     for (const model of models) {
+      if (unaryAbort.signal.aborted) break;
       const attempts: Array<{ lang?: string; text?: string; style: boolean }> = [
         { lang: isAmharic ? 'am-ET' : 'en-US', style: true },
         { lang: undefined, style: false },
         { lang: undefined, text: simplifyForSafeTts(spokenText), style: false },
       ];
       for (const attempt of attempts) {
+        if (unaryAbort.signal.aborted) break;
         if (attempt.text !== undefined && !/[\p{L}\p{N}]/u.test(attempt.text)) break;
         try {
           const interaction = await runTts(model, attempt.lang, attempt.text, attempt.style);
@@ -853,10 +870,18 @@ async function startServer() {
       if (isApiKeyInvalidError(lastErrorMessage)) break;
     }
 
-    sendTtsFailure(res, lastErrorMessage, sawRateLimit);
+    if (!res.writableEnded) {
+      sendTtsFailure(res, unaryAbort.signal.aborted ? 'timeout' : lastErrorMessage, sawRateLimit);
+    }
+    } finally {
+      clearTimeout(unaryDeadline);
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/sw.js', (_req: Request, res: Response) => {
+      res.status(404).end();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -870,11 +895,28 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            if (
+              filePath.endsWith('sw.js') ||
+              filePath.endsWith('manifest.webmanifest') ||
+              filePath.endsWith('registerSW.js') ||
+              filePath.endsWith('index.html')
+            ) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+            if (filePath.endsWith('.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            }
+          },
+        })
+      );
       app.use('/api', (_req: Request, res: Response) => {
         res.status(404).json({ error: 'API route not found.' });
       });
       app.get('*', (_req: Request, res: Response) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

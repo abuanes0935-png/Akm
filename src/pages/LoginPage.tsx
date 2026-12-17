@@ -5,6 +5,7 @@ import { useShopStore } from '../context/ShopStoreContext';
 import { getRoleLabel, translations } from '../i18n/translations';
 import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
 import { OfflineIndicator } from '../components/pwa/OfflineIndicator';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -73,10 +74,9 @@ export const LoginPage: React.FC = () => {
       <div className="flex flex-col justify-between p-5 text-white sm:p-8 lg:w-5/12 lg:p-12">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <img
-              src="/pwa-192x192.png"
+            <BrandLogo
+              variant="icon"
               alt="AB Mobile"
-              referrerPolicy="no-referrer"
               className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-slate-700/80"
             />
             <span className="font-display text-lg font-semibold tracking-tight">{t.appName}</span>

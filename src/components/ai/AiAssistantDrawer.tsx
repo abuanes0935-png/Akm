@@ -70,6 +70,37 @@ const DEFAULT_TTS_SAMPLE_RATE = 24000;
 const FADE_IN_SAMPLES = 48;
 const UNDERRUN_FADE_SAMPLES = 16;
 const INITIAL_JITTER_BUFFER_SEC = 0.08;
+const CHAT_IDLE_TIMEOUT_MS = 14_000;
+const TTS_IDLE_TIMEOUT_MS = 12_000;
+const AUDIO_RESUME_TIMEOUT_MS = 600;
+const CACHE_READ_TIMEOUT_MS = 600;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, ms);
+    promise
+      .then((value) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(null);
+        }
+      });
+  });
+}
 
 function hasSpeakableText(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text);
@@ -244,6 +275,7 @@ export const AiAssistantDrawer: React.FC = () => {
   const openRef = useRef(open);
   const speakingMsgIdRef = useRef<string | null>(speakingMsgId);
   const loadingAudioMsgIdRef = useRef<string | null>(loadingAudioMsgId);
+  const speechSynthTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -280,6 +312,15 @@ export const AiAssistantDrawer: React.FC = () => {
       }
       if (audioCtxRef.current.state === 'suspended') {
         void audioCtxRef.current.resume().catch(() => {});
+        try {
+          const silent = audioCtxRef.current.createBuffer(1, 1, 22050);
+          const src = audioCtxRef.current.createBufferSource();
+          src.buffer = silent;
+          src.connect(audioCtxRef.current.destination);
+          src.start(0);
+        } catch {
+          // Ignore silent unlock failure
+        }
       }
       return audioCtxRef.current;
     } catch {
@@ -349,6 +390,10 @@ export const AiAssistantDrawer: React.FC = () => {
       audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
+    }
+    if (speechSynthTimerRef.current !== null) {
+      window.clearTimeout(speechSynthTimerRef.current);
+      speechSynthTimerRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -450,7 +495,21 @@ export const AiAssistantDrawer: React.FC = () => {
       setLoadingAudioMsgId(null);
       setSpeakingMsgId(msgId);
       try {
-        await audio.play();
+        const playResult = await Promise.race([
+          audio.play().then(() => 'ok' as const),
+          new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 4000)),
+        ]);
+        if (playbackTokenRef.current !== token) return;
+        if (playResult === 'timeout') {
+          audio.pause();
+          speakingMsgIdRef.current = null;
+          setSpeakingMsgId(null);
+          setVoiceError(
+            isAm
+              ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
+              : 'Tap "Listen" below the reply to play audio.'
+          );
+        }
       } catch (err) {
         if (playbackTokenRef.current !== token) return;
         speakingMsgIdRef.current = null;
@@ -487,21 +546,27 @@ export const AiAssistantDrawer: React.FC = () => {
         utterance.lang = voice.lang;
         utterance.rate = 0.98;
         utterance.pitch = 0.92;
-        utterance.onend = () => {
+        const clearSynthState = () => {
+          if (speechSynthTimerRef.current !== null) {
+            window.clearTimeout(speechSynthTimerRef.current);
+            speechSynthTimerRef.current = null;
+          }
           if (playbackTokenRef.current !== token) return;
           speakingMsgIdRef.current = null;
           setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
         };
-        utterance.onerror = () => {
-          if (playbackTokenRef.current !== token) return;
-          speakingMsgIdRef.current = null;
-          setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
-        };
+        utterance.onend = clearSynthState;
+        utterance.onerror = clearSynthState;
         loadingAudioMsgIdRef.current = null;
         speakingMsgIdRef.current = msgId;
         setLoadingAudioMsgId(null);
         setSpeakingMsgId(msgId);
         if (notice) setVoiceError(notice);
+        if (speechSynthTimerRef.current !== null) {
+          window.clearTimeout(speechSynthTimerRef.current);
+        }
+        const safetyMs = Math.min(45_000, Math.max(8_000, text.length * 160));
+        speechSynthTimerRef.current = window.setTimeout(clearSynthState, safetyMs);
         window.speechSynthesis.speak(utterance);
         return true;
       } catch {
@@ -575,8 +640,9 @@ export const AiAssistantDrawer: React.FC = () => {
       controller: AbortController,
       token: number
     ) => {
-      const res = await fetch('/api/ai/tts', {
+      const res = await fetch('./api/ai/tts', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, language }),
         signal: controller.signal,
@@ -638,7 +704,10 @@ export const AiAssistantDrawer: React.FC = () => {
         return;
       }
 
-      const persistedBlob = await readPersistentTtsBlob(cacheKey);
+      const persistedBlob = await withTimeout(
+        readPersistentTtsBlob(cacheKey),
+        CACHE_READ_TIMEOUT_MS
+      );
       if (playbackTokenRef.current !== token || !openRef.current) return;
       if (persistedBlob) {
         const url = cacheAudioUrl(cacheKey, persistedBlob, false);
@@ -656,26 +725,47 @@ export const AiAssistantDrawer: React.FC = () => {
       loadingAudioMsgIdRef.current = msgId;
       setLoadingAudioMsgId(msgId);
 
+      let didTimeout = false;
+      let ttsTimer: number | null = null;
+      const armTtsTimeout = (ms = TTS_IDLE_TIMEOUT_MS) => {
+        if (ttsTimer !== null) window.clearTimeout(ttsTimer);
+        ttsTimer = window.setTimeout(() => {
+          didTimeout = true;
+          controller.abort();
+        }, ms);
+      };
+      armTtsTimeout();
+
       try {
         if (!ctx) {
           await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
           return;
         }
 
-        const res = await fetch('/api/ai/tts/stream', {
+        const res = await fetch('./api/ai/tts/stream', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: trimmed, language }),
           signal: controller.signal,
         });
 
-        if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+        if (controller.signal.aborted || playbackTokenRef.current !== token) {
+          if (didTimeout && playbackTokenRef.current === token) {
+            handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
+          }
+          return;
+        }
 
-        if (!res.ok || !res.body) {
-          const errPayload = (await res.json().catch(() => ({}))) as {
-            error?: string;
-            retryAfter?: string;
-          };
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || !res.body || contentType.includes('text/html')) {
+          const errPayload =
+            contentType.includes('application/json')
+              ? ((await res.json().catch(() => ({}))) as {
+                  error?: string;
+                  retryAfter?: string;
+                })
+              : {};
           if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') {
             return;
           }
@@ -687,11 +777,12 @@ export const AiAssistantDrawer: React.FC = () => {
             handleTtsUnavailable(msgId, trimmed, token, 'auth');
             return;
           }
-          if (res.status === 504) {
-            handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
+          if (res.status === 404 || res.status === 405 || res.status === 501 || !res.body) {
+            armTtsTimeout();
+            await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
             return;
           }
-          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
+          handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
           return;
         }
 
@@ -710,6 +801,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
         try {
           while (true) {
+            armTtsTimeout(10_000);
             const { done, value } = await reader.read();
             if (done) break;
             if (!value || value.byteLength === 0) continue;
@@ -753,7 +845,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
             if (!started) {
               if (ctx.state === 'suspended') {
-                await ctx.resume().catch(() => {});
+                await withTimeout(ctx.resume(), AUDIO_RESUME_TIMEOUT_MS);
               }
               if (controller.signal.aborted || playbackTokenRef.current !== token || !openRef.current) {
                 await reader.cancel().catch(() => {});
@@ -841,12 +933,15 @@ export const AiAssistantDrawer: React.FC = () => {
           setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
         }
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
+        if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
         if (playbackTokenRef.current !== token) return;
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
       } finally {
+        if (ttsTimer !== null) {
+          window.clearTimeout(ttsTimer);
+        }
         if (audioAbortRef.current === controller) {
           audioAbortRef.current = null;
         }
@@ -1436,15 +1531,66 @@ export const AiAssistantDrawer: React.FC = () => {
       listEndRef.current?.scrollIntoView({ behavior: 'auto' });
     };
 
-    try {
-      const response = await fetch('/api/ai/chat/stream', {
+    let didTimeout = false;
+    let chatTimer: number | null = null;
+    const armChatTimeout = (ms = CHAT_IDLE_TIMEOUT_MS) => {
+      if (chatTimer !== null) window.clearTimeout(chatTimer);
+      chatTimer = window.setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+      }, ms);
+    };
+    armChatTimeout();
+
+    let accumulated = '';
+    let streamError: string | null = null;
+
+    const tryUnaryFallback = async () => {
+      armChatTimeout(CHAT_IDLE_TIMEOUT_MS);
+      const fallbackRes = await fetch('./api/ai/chat', {
         method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const fallbackCt = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+      if (!fallbackCt.includes('application/json')) {
+        upsertReply(formatChatError());
+        return;
+      }
+      const data = (await fallbackRes.json().catch(() => ({}))) as { reply?: string };
+      if (fallbackRes.ok && data.reply) {
+        deliverAssistantReply(data.reply);
+      } else if (fallbackRes.status === 429) {
+        upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
+      } else {
+        upsertReply(formatChatError());
+      }
+    };
+
+    try {
+      const response = await fetch('./api/ai/chat/stream', {
+        method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: requestBody,
         signal: controller.signal,
       });
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        if (didTimeout) {
+          upsertReply(
+            isAm
+              ? 'ረዳቱ ምላሽ ለመስጠት ጊዜ ወሰደ። እባክዎ እንደገና ይሞክሩ።'
+              : 'The assistant took too long to respond. Please try again.'
+          );
+        }
+        return;
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
       if (!response.ok || !response.body) {
         if (response.status === 429) {
@@ -1452,73 +1598,98 @@ export const AiAssistantDrawer: React.FC = () => {
           return;
         }
         if (response.status === 404 || response.status === 501 || !response.body) {
-          const fallbackRes = await fetch('/api/ai/chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: requestBody,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted) return;
-          const data = (await fallbackRes.json().catch(() => ({}))) as { reply?: string };
-          if (fallbackRes.ok && data.reply) {
-            deliverAssistantReply(data.reply);
-          } else {
-            upsertReply(formatChatError());
-          }
+          await tryUnaryFallback();
           return;
         }
         upsertReply(formatChatError());
         return;
       }
 
+      if (contentType.includes('application/json')) {
+        const data = (await response.json().catch(() => ({}))) as {
+          reply?: string;
+          error?: string;
+        };
+        if (data.reply) {
+          deliverAssistantReply(data.reply);
+        } else {
+          upsertReply(formatChatError(data.error));
+        }
+        return;
+      }
+
+      if (!contentType.includes('text/event-stream')) {
+        await tryUnaryFallback();
+        return;
+      }
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let accumulated = '';
-      let streamError: string | null = null;
+      let streamFinished = false;
+
+      const processFrame = (frame: string) => {
+        const lines = frame.split(/\r?\n/);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const rawJson = line.slice(5).trim();
+          if (!rawJson) continue;
+          try {
+            const payload = JSON.parse(rawJson) as {
+              delta?: string;
+              done?: boolean;
+              error?: string;
+            };
+            if (payload.error) {
+              streamError = payload.error;
+              streamFinished = true;
+            } else if (payload.done) {
+              streamFinished = true;
+            } else if (payload.delta) {
+              if (!accumulated) {
+                setStreamingMsgId(replyId);
+              }
+              accumulated += payload.delta;
+              upsertReply(accumulated);
+            }
+          } catch {
+            // Ignore malformed partial SSE frame
+          }
+        }
+      };
 
       try {
-        while (true) {
+        while (!streamFinished) {
+          armChatTimeout(CHAT_IDLE_TIMEOUT_MS);
           const { done, value } = await reader.read();
           if (done) break;
           if (controller.signal.aborted) {
             await reader.cancel().catch(() => {});
-            return;
+            break;
           }
           buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
+          const frames = buffer.split(/\r?\n\r?\n/);
           buffer = frames.pop() ?? '';
 
           for (const frame of frames) {
-            const line = frame.trim();
-            if (!line.startsWith('data:')) continue;
-            const rawJson = line.slice(5).trim();
-            if (!rawJson) continue;
-            try {
-              const payload = JSON.parse(rawJson) as {
-                delta?: string;
-                done?: boolean;
-                error?: string;
-              };
-              if (payload.error) {
-                streamError = payload.error;
-              } else if (payload.delta) {
-                if (!accumulated) {
-                  setStreamingMsgId(replyId);
-                }
-                accumulated += payload.delta;
-                upsertReply(accumulated);
-              }
-            } catch {
-              // Ignore malformed partial SSE frame
-            }
+            processFrame(frame);
+            if (streamFinished) break;
           }
+          if (streamFinished) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+        }
+        const trailing = (buffer + decoder.decode()).trim();
+        if (trailing && !streamFinished) {
+          processFrame(trailing);
         }
       } finally {
         reader.releaseLock();
       }
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted && !didTimeout) return;
 
       const finalText = accumulated.trim();
       setStreamingMsgId(null);
@@ -1528,14 +1699,34 @@ export const AiAssistantDrawer: React.FC = () => {
         if (soundEnabledRef.current && openRef.current) {
           void speakText(replyId, finalText);
         }
+      } else if (didTimeout) {
+        upsertReply(
+          isAm
+            ? 'ረዳቱ ምላሽ ለመስጠት ጊዜ ወሰደ። እባክዎ እንደገና ይሞክሩ።'
+            : 'The assistant took too long to respond. Please try again.'
+        );
       } else {
         upsertReply(formatChatError(streamError ?? undefined));
       }
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
+      if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
       setStreamingMsgId(null);
-      upsertReply(formatChatError());
+      const partial = accumulated.trim();
+      if (partial) {
+        upsertReply(partial);
+      } else if (didTimeout) {
+        upsertReply(
+          isAm
+            ? 'ረዳቱ ምላሽ ለመስጠት ጊዜ ወሰደ። እባክዎ እንደገና ይሞክሩ።'
+            : 'The assistant took too long to respond. Please try again.'
+        );
+      } else {
+        upsertReply(formatChatError());
+      }
     } finally {
+      if (chatTimer !== null) {
+        window.clearTimeout(chatTimer);
+      }
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
       }
@@ -1796,8 +1987,16 @@ export const AiAssistantDrawer: React.FC = () => {
 
             {isLoading && !streamingMsgId && (
               <div className="flex justify-start">
-                <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-500">
-                  {t.ai.thinking}
+                <div className="inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-600">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                  <span>{t.ai.thinking}</span>
+                  <button
+                    type="button"
+                    onClick={stopChatStream}
+                    className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  >
+                    {isAm ? 'አቁም' : 'Stop'}
+                  </button>
                 </div>
               </div>
             )}

@@ -69,12 +69,15 @@ export default defineConfig(() => {
       },
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: false,
+        useCredentials: true,
         includeAssets: [
           'icon.svg',
           'favicon-32x32.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
+          'pwa-maskable-192x192.png',
           'pwa-maskable-512x512.png',
         ],
         manifest: {
@@ -83,27 +86,33 @@ export default defineConfig(() => {
           short_name: 'ab mobil',
           description:
             'Mobile shop management for smartphone IMEI tracking, accessory inventory, POS sales, customer credit, and multi-branch operations.',
-          theme_color: '#0F172A',
-          background_color: '#F8FAFC',
+          theme_color: '#0A162E',
+          background_color: '#0A162E',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: './pwa-192x192.png?v=2',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: './pwa-512x512.png?v=2',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: './pwa-maskable-192x192.png?v=2',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+            {
+              src: './pwa-maskable-512x512.png?v=2',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -111,8 +120,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          ignoreURLParametersMatching: [/^v$/],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
@@ -147,7 +158,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
           suppressWarnings: true,
         },
       }),
