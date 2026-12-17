@@ -29,7 +29,7 @@ interface AiTtsRequestBody {
 
 const ALLOWED_MALE_VOICES = new Set(['Charon', 'Puck', 'Fenrir']);
 const DEFAULT_TTS_VOICE = 'Charon';
-const TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
 const TTS_SAMPLE_RATE = 24_000;
 const TTS_CACHE_MAX_ENTRIES = 60;
 const TTS_CACHE_MAX_BYTES = 12 * 1024 * 1024;
@@ -112,6 +112,33 @@ function isInvalidArgError(message: string): boolean {
 
 function isApiKeyInvalidError(message: string): boolean {
   return message.includes('API_KEY_INVALID') || message.toLowerCase().includes('api key not valid');
+}
+
+function isServiceUnavailableError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    message.includes('503') ||
+    message.includes('UNAVAILABLE') ||
+    lower.includes('overloaded') ||
+    lower.includes('temporarily unavailable')
+  );
+}
+
+function loadPngDataUri(filename: string): string | null {
+  const candidates = [
+    path.resolve(__dirname, 'dist', filename),
+    path.resolve(__dirname, 'public', filename),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return `data:image/png;base64,${fs.readFileSync(candidate).toString('base64')}`;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
 }
 
 function extractRetryHint(message: string): string | undefined {
@@ -426,6 +453,65 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const manifestBase = {
+    id: '/',
+    name: 'ab mobil.com',
+    short_name: 'ab mobil',
+    description:
+      'Mobile shop management for smartphone IMEI tracking, accessory inventory, POS sales, customer credit, and multi-branch operations.',
+    theme_color: '#0A162E',
+    background_color: '#0A162E',
+    display: 'standalone',
+    orientation: 'portrait-primary',
+    lang: 'en',
+    start_url: '/',
+    scope: '/',
+  };
+
+  const standardManifestIcons = [
+    { src: './pwa-192x192.png?v=4', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: './pwa-512x512.png?v=4', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: './pwa-maskable-192x192.png?v=4', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+    { src: './pwa-maskable-512x512.png?v=4', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ];
+
+  const inlineIconEntries = [
+    { file: 'pwa-192x192.png', fallback: './pwa-192x192.png?v=4', sizes: '192x192', purpose: 'any' },
+    { file: 'pwa-512x512.png', fallback: './pwa-512x512.png?v=4', sizes: '512x512', purpose: 'any' },
+    { file: 'pwa-maskable-192x192.png', fallback: './pwa-maskable-192x192.png?v=4', sizes: '192x192', purpose: 'maskable' },
+    { file: 'pwa-maskable-512x512.png', fallback: './pwa-maskable-512x512.png?v=4', sizes: '512x512', purpose: 'maskable' },
+  ];
+
+  let cachedPreviewManifestJson: string | null = null;
+  const standardManifestJson = JSON.stringify({ ...manifestBase, icons: standardManifestIcons });
+
+  const getPreviewManifestJson = (): string => {
+    if (cachedPreviewManifestJson) return cachedPreviewManifestJson;
+    const icons = inlineIconEntries.map((entry) => ({
+      src: loadPngDataUri(entry.file) ?? entry.fallback,
+      sizes: entry.sizes,
+      type: 'image/png',
+      purpose: entry.purpose,
+    }));
+    cachedPreviewManifestJson = JSON.stringify({ ...manifestBase, icons });
+    return cachedPreviewManifestJson;
+  };
+
+  // Serve inline data-URI icons on auth-gated preview hosts (ais-dev/ais-pre) so browser icon
+  // downloaders never hit a 302 cookie-check redirect and fall back to a letter monogram,
+  // while keeping standard PNG URLs on published public hosts for Android WebAPK minting.
+  app.get('/manifest.webmanifest', (req: Request, res: Response) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const isPreviewHost = /^ais-(dev|pre)-/.test(rawHost) || req.query.inline === '1';
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Vary', 'Host, X-Forwarded-Host');
+    res.send(isPreviewHost ? getPreviewManifestJson() : standardManifestJson);
+  });
+
   app.post('/api/ai/chat/stream', rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!ai) {
       res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
@@ -618,7 +704,10 @@ async function startServer() {
     const statusCode =
       lastErrorMessage.includes('403') || lastErrorMessage.includes('PERMISSION_DENIED')
         ? 403
-        : lastErrorMessage.toLowerCase().includes('timeout')
+        : isServiceUnavailableError(lastErrorMessage)
+        ? 503
+        : lastErrorMessage.toLowerCase().includes('timeout') ||
+          lastErrorMessage.toLowerCase().includes('abort')
         ? 504
         : 502;
     console.warn(`[TTS] failed (${statusCode}): ${lastErrorMessage.slice(0, 220)}`);
@@ -658,12 +747,14 @@ async function startServer() {
       return;
     }
 
-    const abortController = new AbortController();
+    const activeAttemptControllers = new Set<AbortController>();
     let clientClosed = false;
     res.on('close', () => {
       if (!res.writableEnded) {
         clientClosed = true;
-        abortController.abort();
+        for (const ctrl of activeAttemptControllers) {
+          ctrl.abort();
+        }
       }
     });
 
@@ -671,6 +762,7 @@ async function startServer() {
     const recordedChunks: Buffer[] = [];
     let lastErrorMessage = 'Failed to stream assistant speech.';
     let sawRateLimit = false;
+    const preAudioDeadlineAt = Date.now() + 24_000;
 
     const pipeModel = async (
       model: string,
@@ -682,48 +774,60 @@ async function startServer() {
       if (speechLanguage) {
         speechEntry.language = speechLanguage;
       }
-      const stream = await audioAi.interactions.create(
-        {
-          model,
-          input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
-          response_format: { type: 'audio' },
-          generation_config: { speech_config: [speechEntry] },
-          stream: true,
-          store: false,
-        },
-        { maxRetries: 0, timeout: 9_000, signal: abortController.signal }
-      );
+      const attemptController = new AbortController();
+      activeAttemptControllers.add(attemptController);
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const armIdleTimer = (ms: number) => {
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => attemptController.abort(), ms);
+      };
+      const remainingBudget = Math.max(4_000, preAudioDeadlineAt - Date.now());
+      armIdleTimer(Math.min(11_000, remainingBudget));
 
-      for await (const event of stream) {
-        if (clientClosed) break;
-        if (event.event_type === 'step.delta' && event.delta?.type === 'audio' && event.delta.data) {
-          const pcmChunk = Buffer.from(event.delta.data, 'base64');
-          if (pcmChunk.length === 0) continue;
-          recordedChunks.push(pcmChunk);
-          if (!headersSent) {
-            headersSent = true;
-            sendPcmHeaders();
-            res.flushHeaders();
+      try {
+        const stream = await audioAi.interactions.create(
+          {
+            model,
+            input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
+            response_format: { type: 'audio' },
+            generation_config: { speech_config: [speechEntry] },
+            stream: true,
+            store: false,
+          },
+          { maxRetries: 0, timeout: 11_000, signal: attemptController.signal }
+        );
+
+        for await (const event of stream) {
+          if (clientClosed) break;
+          if (event.event_type === 'step.delta' && event.delta?.type === 'audio' && event.delta.data) {
+            armIdleTimer(12_000);
+            const pcmChunk = Buffer.from(event.delta.data, 'base64');
+            if (pcmChunk.length === 0) continue;
+            recordedChunks.push(pcmChunk);
+            if (!headersSent) {
+              headersSent = true;
+              sendPcmHeaders();
+              res.flushHeaders();
+            }
+            res.write(pcmChunk);
           }
-          res.write(pcmChunk);
         }
+      } finally {
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        activeAttemptControllers.delete(attemptController);
       }
     };
 
-    const ttsDeadline = setTimeout(() => {
-      abortController.abort();
-    }, 10_000);
-
     try {
       for (const model of models) {
-        if (clientClosed || headersSent) break;
+        if (clientClosed || headersSent || Date.now() >= preAudioDeadlineAt) break;
         const attempts: Array<{ lang?: string; text?: string; style: boolean }> = [
-          { lang: isAmharic ? 'am-ET' : 'en-US', style: true },
+          { lang: isAmharic ? 'am-ET' : 'en-US', style: !isAmharic },
           { lang: undefined, style: false },
           { lang: undefined, text: simplifyForSafeTts(spokenText), style: false },
         ];
         for (const attempt of attempts) {
-          if (clientClosed || headersSent) break;
+          if (clientClosed || headersSent || Date.now() >= preAudioDeadlineAt) break;
           if (attempt.text !== undefined && !/[\p{L}\p{N}]/u.test(attempt.text)) break;
           try {
             await pipeModel(model, attempt.lang, attempt.text, attempt.style);
@@ -765,8 +869,6 @@ async function startServer() {
           res.end();
         }
       }
-    } finally {
-      clearTimeout(ttsDeadline);
     }
   });
 
@@ -797,15 +899,20 @@ async function startServer() {
       return;
     }
 
-    const unaryAbort = new AbortController();
-    const unaryDeadline = setTimeout(() => unaryAbort.abort(), 10_000);
+    const activeUnaryControllers = new Set<AbortController>();
+    let clientClosed = false;
     res.on('close', () => {
       if (!res.writableEnded) {
-        unaryAbort.abort();
+        clientClosed = true;
+        for (const ctrl of activeUnaryControllers) {
+          ctrl.abort();
+        }
       }
     });
 
-    const runTts = (
+    const unaryDeadlineAt = Date.now() + 26_000;
+
+    const runTts = async (
       model: string,
       speechLanguage?: string,
       overrideText?: string,
@@ -815,31 +922,39 @@ async function startServer() {
       if (speechLanguage) {
         speechEntry.language = speechLanguage;
       }
-      return audioAi.interactions.create(
-        {
-          model,
-          input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
-          response_format: { type: 'audio' },
-          generation_config: { speech_config: [speechEntry] },
-          store: false,
-        },
-        { maxRetries: 0, timeout: 9_000, signal: unaryAbort.signal }
-      );
+      const attemptController = new AbortController();
+      activeUnaryControllers.add(attemptController);
+      const attemptTimeout = Math.min(13_000, Math.max(4_000, unaryDeadlineAt - Date.now()));
+      const timer = setTimeout(() => attemptController.abort(), attemptTimeout);
+      try {
+        return await audioAi.interactions.create(
+          {
+            model,
+            input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
+            response_format: { type: 'audio' },
+            generation_config: { speech_config: [speechEntry] },
+            store: false,
+          },
+          { maxRetries: 0, timeout: attemptTimeout, signal: attemptController.signal }
+        );
+      } finally {
+        clearTimeout(timer);
+        activeUnaryControllers.delete(attemptController);
+      }
     };
 
     let lastErrorMessage = 'Failed to generate assistant speech.';
     let sawRateLimit = false;
 
-    try {
     for (const model of models) {
-      if (unaryAbort.signal.aborted) break;
+      if (clientClosed || Date.now() >= unaryDeadlineAt) break;
       const attempts: Array<{ lang?: string; text?: string; style: boolean }> = [
-        { lang: isAmharic ? 'am-ET' : 'en-US', style: true },
+        { lang: isAmharic ? 'am-ET' : 'en-US', style: !isAmharic },
         { lang: undefined, style: false },
         { lang: undefined, text: simplifyForSafeTts(spokenText), style: false },
       ];
       for (const attempt of attempts) {
-        if (unaryAbort.signal.aborted) break;
+        if (clientClosed || Date.now() >= unaryDeadlineAt) break;
         if (attempt.text !== undefined && !/[\p{L}\p{N}]/u.test(attempt.text)) break;
         try {
           const interaction = await runTts(model, attempt.lang, attempt.text, attempt.style);
@@ -870,11 +985,8 @@ async function startServer() {
       if (isApiKeyInvalidError(lastErrorMessage)) break;
     }
 
-    if (!res.writableEnded) {
-      sendTtsFailure(res, unaryAbort.signal.aborted ? 'timeout' : lastErrorMessage, sawRateLimit);
-    }
-    } finally {
-      clearTimeout(unaryDeadline);
+    if (!res.writableEnded && !clientClosed) {
+      sendTtsFailure(res, Date.now() >= unaryDeadlineAt ? 'timeout' : lastErrorMessage, sawRateLimit);
     }
   });
 

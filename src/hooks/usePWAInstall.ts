@@ -22,6 +22,16 @@ function detectIOS(): boolean {
   return isClassicIOS || isIPadOS;
 }
 
+function detectAndroid(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /android/i.test(window.navigator.userAgent);
+}
+
+function detectPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /^ais-(dev|pre)-/i.test(window.location.hostname);
+}
+
 function detectInIframe(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -41,6 +51,8 @@ export function usePWAInstall() {
   );
   const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
   const [isIOS] = useState<boolean>(() => detectIOS());
+  const [isAndroid] = useState<boolean>(() => detectAndroid());
+  const [isPreviewHost] = useState<boolean>(() => detectPreviewHost());
   const [isInIframe] = useState<boolean>(() => detectInIframe());
 
   useEffect(() => {
@@ -109,6 +121,8 @@ export function usePWAInstall() {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    isAndroid,
+    isPreviewHost,
     isInIframe,
     install,
   };

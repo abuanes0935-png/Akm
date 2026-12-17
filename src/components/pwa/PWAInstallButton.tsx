@@ -16,7 +16,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 }) => {
   const { language } = useShopStore();
   const isAm = language === 'am';
-  const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isAndroid, isPreviewHost, isInIframe, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const currentUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
@@ -175,6 +175,40 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                       <span>{copiedUrl ? (isAm ? 'ተቀድቷል' : 'Copied') : isAm ? 'ሊንክ ቅዳ' : 'Copy Link'}</span>
                     </button>
                   </div>
+                )}
+              </div>
+            )}
+
+            {!isInIframe && isPreviewHost && (
+              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-[11px] leading-relaxed text-blue-950">
+                {isAndroid ? (
+                  isAm ? (
+                    <>
+                      ይህ የቅድመ-ዕይታ ሊንክ የመግቢያ ማረጋገጫ ስለሚጠይቅ Chrome ቀጥታ "Install app" ላይፈቅድ ይችላል። አሁን ለማስቀመጥ ከላይ <strong>⋮ → Add to Home screen → Create shortcut</strong> ይምረጡ። እንደ ሙሉ አፕ ለመጫን መጀመሪያ አፑን <strong>Publish</strong> አድርገው የታተመውን ሊንክ በ Chrome ይክፈቱ።
+                    </>
+                  ) : (
+                    <>
+                      This preview link requires sign-in cookies, so Chrome may block automatic "Install app". For now tap <strong>⋮ → Add to Home screen → Create shortcut</strong>, or <strong>publish</strong> the app first and open the public link in Chrome for full installation.
+                    </>
+                  )
+                ) : isIOS ? (
+                  isAm ? (
+                    <>
+                      እንደ ሙሉ አፕ ከሎጎ ጋር ለማስቀመጥ አፑን <strong>Publish</strong> አድርገው የታተመውን ሊንክ በ Safari መክፈት ይመከራል።
+                    </>
+                  ) : (
+                    <>
+                      For the best Home Screen install with the app icon on iPhone/iPad, <strong>publish</strong> the app and open the public link in Safari.
+                    </>
+                  )
+                ) : isAm ? (
+                  <>
+                    ከዚህ በፊት "A" ፊደል የሚያሳይ የቆየ አፕ ጭነው ከነበረ፣ አንዴ ያጥፉትና እንደገና ይጫኑት — አዲሱ የ <strong>AB Mobile</strong> ሎጎ ይታያል።
+                  </>
+                ) : (
+                  <>
+                    If an older installed shortcut still shows a plain "A" icon, uninstall it once and install again to display the <strong>AB Mobile</strong> logo.
+                  </>
                 )}
               </div>
             )}

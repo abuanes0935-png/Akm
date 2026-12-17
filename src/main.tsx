@@ -92,7 +92,12 @@ if ('serviceWorker' in navigator) {
               const keys = await cache.keys();
               await Promise.all(
                 keys
-                  .filter((req) => req.url.includes('index.html') || new URL(req.url).pathname === '/')
+                  .filter(
+                    (req) =>
+                      req.url.includes('index.html') ||
+                      req.url.includes('manifest.webmanifest') ||
+                      new URL(req.url).pathname === '/'
+                  )
                   .map((req) => cache.delete(req))
               );
             })

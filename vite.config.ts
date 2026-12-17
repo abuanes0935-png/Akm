@@ -14,6 +14,26 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'inline-favicon-links',
+        transformIndexHtml(html: string): string {
+          const toDataUri = (filename: string): string | null => {
+            const filePath = path.resolve(__dirname, 'public', filename);
+            if (!fs.existsSync(filePath)) return null;
+            return `data:image/png;base64,${fs.readFileSync(filePath).toString('base64')}`;
+          };
+          const icon32 = toDataUri('favicon-32x32.png');
+          const icon192 = toDataUri('pwa-192x192.png');
+          let out = html;
+          if (icon32) {
+            out = out.replace(/href="\.?\/favicon-32x32\.png(?:\?[^"]*)?"/, `href="${icon32}"`);
+          }
+          if (icon192) {
+            out = out.replace(/href="\.?\/pwa-192x192\.png(?:\?[^"]*)?"/, `href="${icon192}"`);
+          }
+          return out;
+        },
+      },
       // Copies src/assets into dist/ and inlines built CSS/JS into dist/index.html
       // so subpath or gateway-routed deployments never 404 on /assets/*.
       {
@@ -71,15 +91,8 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         injectRegister: false,
         useCredentials: true,
-        includeAssets: [
-          'icon.svg',
-          'favicon-32x32.png',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-192x192.png',
-          'pwa-maskable-512x512.png',
-        ],
+        includeManifestIcons: false,
+        includeAssets: [],
         manifest: {
           id: '/',
           name: 'ab mobil.com',
@@ -94,25 +107,25 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: './pwa-192x192.png?v=3',
+              src: './pwa-192x192.png?v=4',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-512x512.png?v=3',
+              src: './pwa-512x512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-maskable-192x192.png?v=3',
+              src: './pwa-maskable-192x192.png?v=4',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: './pwa-maskable-512x512.png?v=3',
+              src: './pwa-maskable-512x512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -128,6 +141,25 @@ export default defineConfig(() => {
           globIgnores: ['**/index.html', '**/manifest.webmanifest'],
           ignoreURLParametersMatching: [/^v$/],
           navigateFallback: null,
+          manifestTransforms: [
+            async (entries) => {
+              const seen = new Set<string>();
+              const manifest = entries.filter((entry) => {
+                if (
+                  entry.url === 'index.html' ||
+                  entry.url.endsWith('/index.html') ||
+                  entry.url === 'manifest.webmanifest' ||
+                  entry.url.endsWith('/manifest.webmanifest')
+                ) {
+                  return false;
+                }
+                if (seen.has(entry.url)) return false;
+                seen.add(entry.url);
+                return true;
+              });
+              return { manifest, warnings: [] };
+            },
+          ],
           runtimeCaching: [
             {
               urlPattern: ({ request, url }) =>
@@ -180,6 +212,25 @@ export default defineConfig(() => {
           suppressWarnings: true,
         },
       }),
+      {
+        name: 'strip-dynamic-manifest-from-sw',
+        apply: 'build',
+        closeBundle: {
+          order: 'post',
+          sequential: true,
+          handler(): void {
+            const swPath = path.resolve(__dirname, 'dist', 'sw.js');
+            if (!fs.existsSync(swPath)) return;
+            const original = fs.readFileSync(swPath, 'utf8');
+            const updated = original
+              .replace(/,\s*\{url:"manifest\.webmanifest",revision:"[^"]*"\}/g, '')
+              .replace(/\{url:"manifest\.webmanifest",revision:"[^"]*"\}\s*,?/g, '');
+            if (updated !== original) {
+              fs.writeFileSync(swPath, updated, 'utf8');
+            }
+          },
+        },
+      },
     ],
     resolve: {
       alias: {

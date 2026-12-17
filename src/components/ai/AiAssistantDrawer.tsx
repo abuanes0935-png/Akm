@@ -70,8 +70,9 @@ const DEFAULT_TTS_SAMPLE_RATE = 24000;
 const FADE_IN_SAMPLES = 48;
 const UNDERRUN_FADE_SAMPLES = 16;
 const INITIAL_JITTER_BUFFER_SEC = 0.08;
-const CHAT_IDLE_TIMEOUT_MS = 14_000;
-const TTS_IDLE_TIMEOUT_MS = 12_000;
+const CHAT_IDLE_TIMEOUT_MS = 16_000;
+const TTS_IDLE_TIMEOUT_MS = 18_000;
+const TTS_UNARY_TIMEOUT_MS = 18_000;
 const AUDIO_RESUME_TIMEOUT_MS = 600;
 const CACHE_READ_TIMEOUT_MS = 600;
 
@@ -258,6 +259,7 @@ export const AiAssistantDrawer: React.FC = () => {
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceErrorNeedsReload, setVoiceErrorNeedsReload] = useState(false);
   const [isListening, setIsListening] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
@@ -581,10 +583,11 @@ export const AiAssistantDrawer: React.FC = () => {
       msgId: string,
       text: string,
       token: number,
-      reason: 'quota' | 'offline' | 'bad_request' | 'auth' | 'unavailable',
+      reason: 'quota' | 'offline' | 'bad_request' | 'auth' | 'session' | 'unavailable',
       retryAfter?: string
     ) => {
       if (playbackTokenRef.current !== token) return;
+      setVoiceErrorNeedsReload(reason === 'session');
       const fallbackNotice =
         reason === 'quota'
           ? isAm
@@ -596,12 +599,18 @@ export const AiAssistantDrawer: React.FC = () => {
             : 'Offline — playing with your device voice.'
           : undefined;
 
-      if (reason !== 'auth' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
+      if (reason !== 'auth' && reason !== 'session' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
         return;
       }
 
-      if (reason === 'quota') {
-        const retryNote = retryAfter ? (isAm ? ` (${retryAfter})` : ` (${retryAfter})`) : '';
+      if (reason === 'session') {
+        setVoiceError(
+          isAm
+            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ ድምጹ እንዲሰራ እባክዎ ገጹን አንዴ ያድሱት።'
+            : 'Your session was refreshed. Reload the page once to re-enable voice.'
+        );
+      } else if (reason === 'quota') {
+        const retryNote = retryAfter ? ` (${retryAfter})` : '';
         setVoiceError(
           isAm
             ? `የዛሬው ነጻ የድምጽ ገደብ ተሞልቷል${retryNote}። መልሱን በጽሁፍ ማንበብ ይችላሉ፤ ነገ ይታደሳል ወይም በ Settings > Secrets የክፍያ ቁልፍ ማገናኘት ይችላሉ።`
@@ -637,45 +646,81 @@ export const AiAssistantDrawer: React.FC = () => {
       msgId: string,
       cacheKey: string,
       text: string,
-      controller: AbortController,
       token: number
     ) => {
-      const res = await fetch('./api/ai/tts', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language }),
-        signal: controller.signal,
-      });
+      if (playbackTokenRef.current !== token || !openRef.current) return;
+      const controller = new AbortController();
+      audioAbortRef.current = controller;
+      let didTimeout = false;
+      const timer = window.setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+      }, TTS_UNARY_TIMEOUT_MS);
 
-      if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+      try {
+        const res = await fetch('./api/ai/tts', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, language }),
+          signal: controller.signal,
+        });
 
-      if (!res.ok) {
-        const errPayload = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          retryAfter?: string;
-        };
-        if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') return;
-        if (res.status === 429) {
-          handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
-        } else if (res.status === 401 || res.status === 403) {
-          handleTtsUnavailable(msgId, text, token, 'auth');
-        } else if (res.status === 400) {
-          handleTtsUnavailable(msgId, text, token, 'bad_request');
-        } else {
-          handleTtsUnavailable(msgId, text, token, 'unavailable');
+        if (controller.signal.aborted || playbackTokenRef.current !== token) {
+          if (didTimeout && playbackTokenRef.current === token) {
+            handleTtsUnavailable(msgId, text, token, 'unavailable');
+          }
+          return;
         }
-        return;
+
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
+          handleTtsUnavailable(msgId, text, token, 'session');
+          return;
+        }
+
+        if (!res.ok) {
+          const errPayload = contentType.includes('application/json')
+            ? ((await res.json().catch(() => ({}))) as {
+                error?: string;
+                retryAfter?: string;
+              })
+            : {};
+          if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') return;
+          if (res.status === 429) {
+            handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
+          } else if (res.status === 401 || res.status === 403) {
+            handleTtsUnavailable(msgId, text, token, 'auth');
+          } else if (res.status === 400) {
+            handleTtsUnavailable(msgId, text, token, 'bad_request');
+          } else {
+            handleTtsUnavailable(msgId, text, token, 'unavailable');
+          }
+          return;
+        }
+
+        const rawBlob = await res.blob();
+        if (controller.signal.aborted || playbackTokenRef.current !== token) return;
+        if (rawBlob.size <= 44) {
+          handleTtsUnavailable(msgId, text, token, 'unavailable');
+          return;
+        }
+
+        const audioBlob = rawBlob.type
+          ? rawBlob
+          : new Blob([rawBlob], { type: 'audio/wav' });
+        const url = cacheAudioUrl(cacheKey, audioBlob);
+        await playAudioUrl(msgId, url, token);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
+        if (playbackTokenRef.current !== token) return;
+        handleTtsUnavailable(msgId, text, token, 'unavailable');
+      } finally {
+        window.clearTimeout(timer);
+        if (audioAbortRef.current === controller) {
+          audioAbortRef.current = null;
+        }
       }
-
-      const rawBlob = await res.blob();
-      if (controller.signal.aborted || playbackTokenRef.current !== token) return;
-
-      const audioBlob = rawBlob.type
-        ? rawBlob
-        : new Blob([rawBlob], { type: 'audio/wav' });
-      const url = cacheAudioUrl(cacheKey, audioBlob);
-      await playAudioUrl(msgId, url, token);
     },
     [cacheAudioUrl, handleTtsUnavailable, language, playAudioUrl]
   );
@@ -692,6 +737,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
       stopSpeaking();
       setVoiceError(null);
+      setVoiceErrorNeedsReload(false);
       const token = playbackTokenRef.current;
       const cacheKey = buildTtsCacheKey(language, trimmed);
 
@@ -736,9 +782,14 @@ export const AiAssistantDrawer: React.FC = () => {
       };
       armTtsTimeout();
 
+      let startedAudio = false;
       try {
         if (!ctx) {
-          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
+          if (ttsTimer !== null) {
+            window.clearTimeout(ttsTimer);
+            ttsTimer = null;
+          }
+          await playUnaryTts(msgId, cacheKey, trimmed, token);
           return;
         }
 
@@ -752,13 +803,18 @@ export const AiAssistantDrawer: React.FC = () => {
 
         if (controller.signal.aborted || playbackTokenRef.current !== token) {
           if (didTimeout && playbackTokenRef.current === token) {
-            handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
+            await playUnaryTts(msgId, cacheKey, trimmed, token);
           }
           return;
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        if (!res.ok || !res.body || contentType.includes('text/html')) {
+        if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
+          handleTtsUnavailable(msgId, trimmed, token, 'session');
+          return;
+        }
+
+        if (!res.ok || !res.body) {
           const errPayload =
             contentType.includes('application/json')
               ? ((await res.json().catch(() => ({}))) as {
@@ -777,9 +833,25 @@ export const AiAssistantDrawer: React.FC = () => {
             handleTtsUnavailable(msgId, trimmed, token, 'auth');
             return;
           }
-          if (res.status === 404 || res.status === 405 || res.status === 501 || !res.body) {
-            armTtsTimeout();
-            await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
+          if (res.status === 400) {
+            handleTtsUnavailable(msgId, trimmed, token, 'bad_request');
+            return;
+          }
+          if (
+            !res.body ||
+            res.status === 404 ||
+            res.status === 405 ||
+            res.status === 500 ||
+            res.status === 501 ||
+            res.status === 502 ||
+            res.status === 503 ||
+            res.status === 504
+          ) {
+            if (ttsTimer !== null) {
+              window.clearTimeout(ttsTimer);
+              ttsTimer = null;
+            }
+            await playUnaryTts(msgId, cacheKey, trimmed, token);
             return;
           }
           handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
@@ -875,6 +947,7 @@ export const AiAssistantDrawer: React.FC = () => {
               }
 
               started = true;
+              startedAudio = true;
               nextStartTimeRef.current = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
               loadingAudioMsgIdRef.current = null;
               speakingMsgIdRef.current = msgId;
@@ -922,7 +995,11 @@ export const AiAssistantDrawer: React.FC = () => {
         if (controller.signal.aborted || playbackTokenRef.current !== token) return;
 
         if (pcmChunks.length === 0) {
-          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
+          if (ttsTimer !== null) {
+            window.clearTimeout(ttsTimer);
+            ttsTimer = null;
+          }
+          await playUnaryTts(msgId, cacheKey, trimmed, token);
           return;
         }
 
@@ -935,6 +1012,14 @@ export const AiAssistantDrawer: React.FC = () => {
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
         if (playbackTokenRef.current !== token) return;
+        if (!startedAudio) {
+          if (ttsTimer !== null) {
+            window.clearTimeout(ttsTimer);
+            ttsTimer = null;
+          }
+          await playUnaryTts(msgId, cacheKey, trimmed, token);
+          return;
+        }
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
@@ -2007,14 +2092,28 @@ export const AiAssistantDrawer: React.FC = () => {
           {voiceError && (
             <div className="flex items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
               <span className="leading-snug">{voiceError}</span>
-              <button
-                type="button"
-                onClick={() => setVoiceError(null)}
-                aria-label={isAm ? 'ዝጋ' : 'Dismiss'}
-                className="shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {voiceErrorNeedsReload && (
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="rounded bg-amber-200/80 px-2 py-0.5 text-[10px] font-semibold text-amber-950 hover:bg-amber-300"
+                  >
+                    {isAm ? 'አድስ' : 'Reload'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceError(null);
+                    setVoiceErrorNeedsReload(false);
+                  }}
+                  aria-label={isAm ? 'ዝጋ' : 'Dismiss'}
+                  className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
             </div>
           )}
 
