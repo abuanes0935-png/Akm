@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Globe, Link2, Smartphone } from 'lucide-react';
+import { Check, Copy, ExternalLink, Globe, Link2 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getRoleLabel, translations } from '../i18n/translations';
@@ -73,9 +73,12 @@ export const LoginPage: React.FC = () => {
       <div className="flex flex-col justify-between p-5 text-white sm:p-8 lg:w-5/12 lg:p-12">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600">
-              <Smartphone className="h-5 w-5 text-white" />
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="AB Mobile"
+              referrerPolicy="no-referrer"
+              className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-slate-700/80"
+            />
             <span className="font-display text-lg font-semibold tracking-tight">{t.appName}</span>
           </div>
 

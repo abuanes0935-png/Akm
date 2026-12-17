@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -314,6 +314,84 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Brand logo preview & download */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="mb-4">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            {isAm ? 'የኤቢ ሞባይል ሎጎ' : 'AB Mobile Brand Logos'}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {isAm
+              ? 'ለቴሌግራም፣ ፌስቡክ፣ ደረሰኝ ወይም የሱቅ ምልክት ሁለቱንም ከፍተኛ ጥራት ያላቸው PNG ሎጎዎች በቀጥታ ያውርዱ።'
+              : 'Download high-resolution PNG logos for social media profiles, receipts, and shop signage.'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+            <div className="flex h-48 items-center justify-center bg-[#0A162E] p-4 sm:h-52">
+              <img
+                src="/pwa-512x512.png"
+                alt={isAm ? 'የኤቢ ሞባይል ጥቁር ሰማያዊ አፕ ሎጎ' : 'AB Mobile dark app icon logo'}
+                referrerPolicy="no-referrer"
+                className="h-full w-auto max-w-full rounded-xl object-contain"
+              />
+            </div>
+            <div className="flex flex-1 flex-col justify-between gap-3 bg-white p-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {isAm ? 'የአፕና ፕሮፋይል ሎጎ (ጥቁር)' : 'App Icon & Profile Logo (Dark)'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {isAm
+                    ? 'ለስልክ አፕ፣ ቴሌግራም፣ ዋትስአፕ እና የማህበራዊ ሚዲያ ፕሮፋይል።'
+                    : 'Best for app icons, Telegram, WhatsApp, and social avatars.'}
+                </p>
+              </div>
+              <a
+                href="/ab-mobile-logo.png"
+                download="ab-mobile-logo.png"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>{isAm ? 'PNG አውርድ (1024×1024)' : 'Download PNG (1024×1024)'}</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+            <div className="flex h-48 items-center justify-center border-b border-slate-100 bg-white p-4 sm:h-52">
+              <img
+                src="/ab-mobile-badge.png"
+                alt={isAm ? 'የኤቢ ሞባይል ነጭ ዳራ የህትመት ሎጎ' : 'AB Mobile light print and receipt logo'}
+                referrerPolicy="no-referrer"
+                className="h-full w-auto max-w-full object-contain"
+              />
+            </div>
+            <div className="flex flex-1 flex-col justify-between gap-3 bg-white p-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {isAm ? 'ለህትመትና ደረሰኝ ሎጎ (ነጭ)' : 'Print & Receipt Logo (Light)'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {isAm
+                    ? 'ለደረሰኝ፣ ቢዝነስ ካርድ፣ ባነር እና ቀላል ዳራ ላላቸው ፖስቶች።'
+                    : 'Ideal for receipts, business cards, banners, and light backgrounds.'}
+                </p>
+              </div>
+              <a
+                href="/ab-mobile-badge.png"
+                download="ab-mobile-badge.png"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>{isAm ? 'PNG አውርድ (1024×1024)' : 'Download PNG (1024×1024)'}</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <Modal
         open={branchModalOpen}

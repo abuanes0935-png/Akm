@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, MoreVertical, Share, Smartphone, X } from 'lucide-react';
+import { Download, MoreVertical, Share, X } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 
@@ -70,9 +70,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F172A] text-white">
-                  <Smartphone className="h-4.5 w-4.5 text-blue-400" />
-                </div>
+                <img
+                  src="/pwa-192x192.png"
+                  alt="AB Mobile"
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-slate-200"
+                />
                 <div>
                   <h3
                     id="pwa-install-guide-title"

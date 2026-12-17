@@ -142,9 +142,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           onClick={() => handleNavigate('dashboard')}
           className="flex items-center gap-2.5 text-left focus-visible:outline-none"
         >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-            <Smartphone className="h-4 w-4" />
-          </div>
+          <img
+            src="/pwa-192x192.png"
+            alt="AB Mobile"
+            referrerPolicy="no-referrer"
+            className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-700/80"
+          />
           <span className="font-display text-sm font-semibold tracking-tight text-white whitespace-nowrap">
             {t.appName}
           </span>
@@ -245,6 +248,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-2 text-sm">
+              <img
+                src="/pwa-192x192.png"
+                alt="AB Mobile"
+                referrerPolicy="no-referrer"
+                className="h-7 w-7 shrink-0 rounded-md object-cover ring-1 ring-slate-200 lg:hidden"
+              />
               <span className="hidden text-slate-400 sm:inline">{t.appName}</span>
               <span className="hidden text-slate-300 sm:inline">/</span>
               <span className="truncate font-semibold text-slate-900 sm:font-medium">
