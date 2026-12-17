@@ -124,19 +124,24 @@ function isServiceUnavailableError(message: string): boolean {
   );
 }
 
-function loadPngDataUri(filename: string): string | null {
-  const candidates = [
-    path.resolve(__dirname, 'dist', filename),
-    path.resolve(__dirname, 'public', filename),
-  ];
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate)) {
-        return `data:image/png;base64,${fs.readFileSync(candidate).toString('base64')}`;
-      }
-    } catch {
-      // Try next candidate
+function extractPcmFromWav(wav: Buffer): Buffer | null {
+  if (
+    wav.length < 44 ||
+    wav.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+    wav.subarray(8, 12).toString('ascii') !== 'WAVE'
+  ) {
+    return null;
+  }
+  let offset = 12;
+  while (offset + 8 <= wav.length) {
+    const chunkId = wav.subarray(offset, offset + 4).toString('ascii');
+    const chunkSize = wav.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    const dataEnd = Math.min(wav.length, dataStart + chunkSize);
+    if (chunkId === 'data' && dataEnd > dataStart) {
+      return wav.subarray(dataStart, dataEnd);
     }
+    offset = dataStart + chunkSize + (chunkSize % 2);
   }
   return null;
 }
@@ -453,7 +458,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  const manifestBase = {
+  const manifestJson = JSON.stringify({
     id: '/',
     name: 'ab mobil.com',
     short_name: 'ab mobil',
@@ -466,50 +471,19 @@ async function startServer() {
     lang: 'en',
     start_url: '/',
     scope: '/',
-  };
+    prefer_related_applications: false,
+    icons: [
+      { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/pwa-maskable-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+      { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  });
 
-  const standardManifestIcons = [
-    { src: './pwa-192x192.png?v=4', sizes: '192x192', type: 'image/png', purpose: 'any' },
-    { src: './pwa-512x512.png?v=4', sizes: '512x512', type: 'image/png', purpose: 'any' },
-    { src: './pwa-maskable-192x192.png?v=4', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
-    { src: './pwa-maskable-512x512.png?v=4', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-  ];
-
-  const inlineIconEntries = [
-    { file: 'pwa-192x192.png', fallback: './pwa-192x192.png?v=4', sizes: '192x192', purpose: 'any' },
-    { file: 'pwa-512x512.png', fallback: './pwa-512x512.png?v=4', sizes: '512x512', purpose: 'any' },
-    { file: 'pwa-maskable-192x192.png', fallback: './pwa-maskable-192x192.png?v=4', sizes: '192x192', purpose: 'maskable' },
-    { file: 'pwa-maskable-512x512.png', fallback: './pwa-maskable-512x512.png?v=4', sizes: '512x512', purpose: 'maskable' },
-  ];
-
-  let cachedPreviewManifestJson: string | null = null;
-  const standardManifestJson = JSON.stringify({ ...manifestBase, icons: standardManifestIcons });
-
-  const getPreviewManifestJson = (): string => {
-    if (cachedPreviewManifestJson) return cachedPreviewManifestJson;
-    const icons = inlineIconEntries.map((entry) => ({
-      src: loadPngDataUri(entry.file) ?? entry.fallback,
-      sizes: entry.sizes,
-      type: 'image/png',
-      purpose: entry.purpose,
-    }));
-    cachedPreviewManifestJson = JSON.stringify({ ...manifestBase, icons });
-    return cachedPreviewManifestJson;
-  };
-
-  // Serve inline data-URI icons on auth-gated preview hosts (ais-dev/ais-pre) so browser icon
-  // downloaders never hit a 302 cookie-check redirect and fall back to a letter monogram,
-  // while keeping standard PNG URLs on published public hosts for Android WebAPK minting.
-  app.get('/manifest.webmanifest', (req: Request, res: Response) => {
-    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
-    const isPreviewHost = /^ais-(dev|pre)-/.test(rawHost) || req.query.inline === '1';
+  app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.setHeader('Vary', 'Host, X-Forwarded-Host');
-    res.send(isPreviewHost ? getPreviewManifestJson() : standardManifestJson);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(manifestJson);
   });
 
   app.post('/api/ai/chat/stream', rateLimitMiddleware, async (req: Request, res: Response) => {
@@ -962,8 +936,9 @@ async function startServer() {
           if (!audio?.data) continue;
 
           const wavBuffer = Buffer.from(audio.data, 'base64');
-          if (wavBuffer.length > 44 && wavBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
-            setCachedTtsPcm(cacheKey, wavBuffer.subarray(44));
+          const pcmOnly = extractPcmFromWav(wavBuffer);
+          if (pcmOnly) {
+            setCachedTtsPcm(cacheKey, pcmOnly);
           }
           res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
           res.setHeader('Cache-Control', 'no-store');

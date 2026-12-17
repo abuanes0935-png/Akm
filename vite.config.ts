@@ -105,27 +105,28 @@ export default defineConfig(() => {
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
           icons: [
             {
-              src: './pwa-192x192.png?v=4',
+              src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-512x512.png?v=4',
+              src: '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-maskable-192x192.png?v=4',
+              src: '/pwa-maskable-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: './pwa-maskable-512x512.png?v=4',
+              src: '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -172,6 +173,24 @@ export default defineConfig(() => {
                 networkTimeoutSeconds: 8,
                 cacheableResponse: {
                   statuses: [200],
+                },
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin &&
+                /^\/(pwa-(?:maskable-)?(?:192|512)x(?:192|512)\.png|apple-touch-icon\.png|favicon-32x32\.png|favicon\.ico|icon\.svg)$/.test(
+                  url.pathname
+                ),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ab-icons-v1',
+                cacheableResponse: {
+                  statuses: [200],
+                },
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
               },
             },

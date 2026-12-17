@@ -75,6 +75,42 @@ const TTS_IDLE_TIMEOUT_MS = 18_000;
 const TTS_UNARY_TIMEOUT_MS = 18_000;
 const AUDIO_RESUME_TIMEOUT_MS = 600;
 const CACHE_READ_TIMEOUT_MS = 600;
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function isMobileBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  return (
+    /android|iphone|ipad|ipod|mobile|iemobile|opera mini/i.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
+  );
+}
+
+function setAudioSessionPlayback(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const nav = window.navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession && nav.audioSession.type !== 'playback') {
+      nav.audioSession.type = 'playback';
+    }
+  } catch {
+    // Ignore unsupported AudioSession API
+  }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -260,10 +296,18 @@ export const AiAssistantDrawer: React.FC = () => {
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceErrorNeedsReload, setVoiceErrorNeedsReload] = useState(false);
+  const [hasPendingAudio, setHasPendingAudio] = useState(false);
   const [isListening, setIsListening] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUnlockedRef = useRef<boolean>(false);
+  const pendingAudioRef = useRef<{
+    msgId: string;
+    url: string;
+    blob?: Blob;
+    text?: string;
+  } | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
@@ -300,6 +344,43 @@ export const AiAssistantDrawer: React.FC = () => {
     loadingAudioMsgIdRef.current = loadingAudioMsgId;
   }, [loadingAudioMsgId]);
 
+  const primeAudioElement = useCallback((): HTMLAudioElement | null => {
+    if (typeof window === 'undefined') return null;
+    setAudioSessionPlayback();
+    try {
+      if (!audioRef.current) {
+        const el = document.createElement('audio');
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.preload = 'auto';
+        audioRef.current = el;
+      }
+      const audio = audioRef.current;
+      if (!audioUnlockedRef.current && audio.paused) {
+        audio.muted = true;
+        audio.src = SILENT_WAV_DATA_URI;
+        const p = audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            audioUnlockedRef.current = true;
+            if (audio.src === SILENT_WAV_DATA_URI) {
+              audio.pause();
+              audio.currentTime = 0;
+            }
+            audio.muted = false;
+          }).catch(() => {
+            audio.muted = false;
+          });
+        } else {
+          audio.muted = false;
+        }
+      }
+      return audio;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const ensureAudioContext = useCallback((): AudioContext | null => {
     const Ctor = getAudioContextCtor();
     if (!Ctor) return null;
@@ -312,7 +393,7 @@ export const AiAssistantDrawer: React.FC = () => {
         audioCtxRef.current = ctx;
         gainNodeRef.current = gain;
       }
-      if (audioCtxRef.current.state === 'suspended') {
+      if ((audioCtxRef.current.state as string) !== 'running') {
         void audioCtxRef.current.resume().catch(() => {});
         try {
           const silent = audioCtxRef.current.createBuffer(1, 1, 22050);
@@ -404,6 +485,8 @@ export const AiAssistantDrawer: React.FC = () => {
         // Ignore speechSynthesis cancel errors
       }
     }
+    pendingAudioRef.current = null;
+    setHasPendingAudio(false);
     speakingMsgIdRef.current = null;
     loadingAudioMsgIdRef.current = null;
     setSpeakingMsgId(null);
@@ -468,69 +551,187 @@ export const AiAssistantDrawer: React.FC = () => {
     };
   }, [clearAudioCache, stopChatStream, stopListening]);
 
+  const playBlobViaAudioContext = useCallback(
+    async (msgId: string, blob: Blob, token: number): Promise<boolean> => {
+      const ctx = ensureAudioContext();
+      if (!ctx) return false;
+      try {
+        if ((ctx.state as string) !== 'running') {
+          await withTimeout(ctx.resume(), AUDIO_RESUME_TIMEOUT_MS);
+        }
+        if (playbackTokenRef.current !== token || !openRef.current) return false;
+        if ((ctx.state as string) !== 'running') return false;
+        const arrayBuffer = await blob.arrayBuffer();
+        const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+        if (playbackTokenRef.current !== token || !openRef.current) return false;
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(gainNodeRef.current ?? ctx.destination);
+        activeSourcesRef.current.add(source);
+        source.onended = () => {
+          activeSourcesRef.current.delete(source);
+          try {
+            source.disconnect();
+          } catch {
+            // Ignore already-disconnected node
+          }
+          if (playbackTokenRef.current === token && activeSourcesRef.current.size === 0) {
+            speakingMsgIdRef.current = null;
+            setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+          }
+        };
+        if (gainNodeRef.current) {
+          gainNodeRef.current.gain.setValueAtTime(1, ctx.currentTime);
+        }
+        loadingAudioMsgIdRef.current = null;
+        speakingMsgIdRef.current = msgId;
+        setLoadingAudioMsgId(null);
+        setSpeakingMsgId(msgId);
+        source.start(0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [ensureAudioContext]
+  );
+
   const playAudioUrl = useCallback(
-    async (msgId: string, url: string, token: number) => {
+    async (
+      msgId: string,
+      url: string,
+      token: number,
+      blob?: Blob,
+      fallbackText?: string,
+      retriedDataUrl = false
+    ) => {
       if (playbackTokenRef.current !== token || !openRef.current) return;
+      setAudioSessionPlayback();
       if (!audioRef.current) {
-        audioRef.current = new Audio();
+        const el = document.createElement('audio');
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.preload = 'auto';
+        audioRef.current = el;
       }
       const audio = audioRef.current;
       audio.onended = null;
       audio.onerror = null;
       audio.pause();
+      audio.muted = false;
+      audio.volume = 1;
       audio.src = url;
+
+      const handlePlaybackFailure = async () => {
+        if (playbackTokenRef.current !== token || !openRef.current) return;
+        if (blob && !retriedDataUrl && url.startsWith('blob:')) {
+          const dataUrl = await blobToDataUrl(blob);
+          if (dataUrl && playbackTokenRef.current === token && openRef.current) {
+            await playAudioUrl(msgId, dataUrl, token, blob, fallbackText, true);
+            return;
+          }
+        }
+        if (blob && (await playBlobViaAudioContext(msgId, blob, token))) {
+          return;
+        }
+        if (fallbackText && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          const voice = pickBrowserVoice(/[\u1200-\u137F]/.test(fallbackText) || isAm);
+          if (voice && playbackTokenRef.current === token && openRef.current) {
+            try {
+              window.speechSynthesis.cancel();
+              const u = new SpeechSynthesisUtterance(
+                fallbackText.replace(/[*`#•]/g, ' ').replace(/\s{2,}/g, ' ').trim()
+              );
+              u.voice = voice;
+              u.lang = voice.lang;
+              u.onend = () => {
+                if (playbackTokenRef.current === token) {
+                  speakingMsgIdRef.current = null;
+                  setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+                }
+              };
+              u.onerror = u.onend;
+              loadingAudioMsgIdRef.current = null;
+              speakingMsgIdRef.current = msgId;
+              setLoadingAudioMsgId(null);
+              setSpeakingMsgId(msgId);
+              window.speechSynthesis.speak(u);
+              return;
+            } catch {
+              // Fall through to error banner
+            }
+          }
+        }
+        if (playbackTokenRef.current !== token) return;
+        speakingMsgIdRef.current = null;
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        setVoiceErrorNeedsReload(false);
+        pendingAudioRef.current = { msgId, url, blob, text: fallbackText };
+        setHasPendingAudio(true);
+        setVoiceError(
+          isAm
+            ? 'ድምጹን ለማጫወት ከጎን ያለውን "አጫውት" ቁልፍ ይጫኑ።'
+            : 'Tap "Play" to start assistant audio.'
+        );
+      };
+
       audio.onended = () => {
         if (playbackTokenRef.current !== token) return;
         speakingMsgIdRef.current = null;
         setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
       };
       audio.onerror = () => {
-        if (playbackTokenRef.current !== token) return;
-        speakingMsgIdRef.current = null;
-        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
-        setVoiceError(
-          isAm ? 'ድምጹን ማጫወት አልተቻለም። እባክዎ እንደገና ይሞክሩ።' : 'Could not play audio. Please try again.'
-        );
+        void handlePlaybackFailure();
       };
       loadingAudioMsgIdRef.current = null;
       speakingMsgIdRef.current = msgId;
       setLoadingAudioMsgId(null);
       setSpeakingMsgId(msgId);
+
+      // Start play() synchronously with zero preceding await so mobile user-gesture activation holds.
+      const playPromise = audio.play();
       try {
         const playResult = await Promise.race([
-          audio.play().then(() => 'ok' as const),
-          new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 4000)),
+          playPromise.then(() => 'ok' as const),
+          new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 8000)),
         ]);
         if (playbackTokenRef.current !== token) return;
-        if (playResult === 'timeout') {
-          audio.pause();
-          speakingMsgIdRef.current = null;
-          setSpeakingMsgId(null);
-          setVoiceError(
-            isAm
-              ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
-              : 'Tap "Listen" below the reply to play audio.'
-          );
+        if (playResult === 'ok') {
+          audioUnlockedRef.current = true;
+          pendingAudioRef.current = null;
+          setHasPendingAudio(false);
+          return;
         }
-      } catch (err) {
-        if (playbackTokenRef.current !== token) return;
+        audio.pause();
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
+        pendingAudioRef.current = { msgId, url, blob, text: fallbackText };
+        setHasPendingAudio(true);
+        setVoiceError(
+          isAm
+            ? 'ድምጹ ዝግጁ ነው። ለመስማት "አጫውት" ቁልፍን ይጫኑ።'
+            : 'Audio is ready. Tap "Play" to listen.'
+        );
+      } catch (err) {
+        if (playbackTokenRef.current !== token) return;
         const name = err instanceof Error ? err.name : '';
+        if (name === 'AbortError') return;
         if (name === 'NotAllowedError') {
+          speakingMsgIdRef.current = null;
+          setSpeakingMsgId(null);
+          pendingAudioRef.current = { msgId, url, blob, text: fallbackText };
+          setHasPendingAudio(true);
           setVoiceError(
             isAm
-              ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
-              : 'Tap "Listen" below the reply to play audio.'
+              ? 'ድምጹ ዝግጁ ነው። ለመስማት "አጫውት" ቁልፍን ይጫኑ።'
+              : 'Audio is ready. Tap "Play" to listen.'
           );
-        } else {
-          setVoiceError(
-            isAm ? 'ድምጹን ማጫወት አልተቻለም።' : 'Unable to play assistant voice.'
-          );
+          return;
         }
+        await handlePlaybackFailure();
       }
     },
-    [isAm]
+    [isAm, playBlobViaAudioContext]
   );
 
   const speakWithBrowserVoice = useCallback(
@@ -710,7 +911,7 @@ export const AiAssistantDrawer: React.FC = () => {
           ? rawBlob
           : new Blob([rawBlob], { type: 'audio/wav' });
         const url = cacheAudioUrl(cacheKey, audioBlob);
-        await playAudioUrl(msgId, url, token);
+        await playAudioUrl(msgId, url, token, audioBlob, text);
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
         if (playbackTokenRef.current !== token) return;
@@ -741,14 +942,16 @@ export const AiAssistantDrawer: React.FC = () => {
       const token = playbackTokenRef.current;
       const cacheKey = buildTtsCacheKey(language, trimmed);
 
-      // Unlock Web Audio synchronously while still inside the user gesture
-      const ctx = ensureAudioContext();
-
       const cachedUrl = audioUrlCacheRef.current.get(cacheKey);
       if (cachedUrl) {
-        await playAudioUrl(msgId, cachedUrl, token);
+        await playAudioUrl(msgId, cachedUrl, token, undefined, trimmed);
         return;
       }
+
+      // Unlock <audio> and Web Audio synchronously while still inside the user gesture.
+      primeAudioElement();
+      const useMobileAudio = isMobileBrowser();
+      const ctx = useMobileAudio ? null : ensureAudioContext();
 
       const persistedBlob = await withTimeout(
         readPersistentTtsBlob(cacheKey),
@@ -757,7 +960,7 @@ export const AiAssistantDrawer: React.FC = () => {
       if (playbackTokenRef.current !== token || !openRef.current) return;
       if (persistedBlob) {
         const url = cacheAudioUrl(cacheKey, persistedBlob, false);
-        await playAudioUrl(msgId, url, token);
+        await playAudioUrl(msgId, url, token, persistedBlob, trimmed);
         return;
       }
 
@@ -780,18 +983,14 @@ export const AiAssistantDrawer: React.FC = () => {
           controller.abort();
         }, ms);
       };
-      armTtsTimeout();
 
       let startedAudio = false;
       try {
-        if (!ctx) {
-          if (ttsTimer !== null) {
-            window.clearTimeout(ttsTimer);
-            ttsTimer = null;
-          }
+        if (useMobileAudio || !ctx) {
           await playUnaryTts(msgId, cacheKey, trimmed, token);
           return;
         }
+        armTtsTimeout();
 
         const res = await fetch('./api/ai/tts/stream', {
           method: 'POST',
@@ -916,22 +1115,15 @@ export const AiAssistantDrawer: React.FC = () => {
             }
 
             if (!started) {
-              if (ctx.state === 'suspended') {
+              if ((ctx.state as string) !== 'running') {
                 await withTimeout(ctx.resume(), AUDIO_RESUME_TIMEOUT_MS);
               }
               if (controller.signal.aborted || playbackTokenRef.current !== token || !openRef.current) {
                 await reader.cancel().catch(() => {});
                 return;
               }
-              if (ctx.state === 'suspended') {
+              if ((ctx.state as string) !== 'running') {
                 blockedByAutoplay = true;
-                loadingAudioMsgIdRef.current = null;
-                setLoadingAudioMsgId(null);
-                setVoiceError(
-                  isAm
-                    ? 'ለመስማት ከመልሱ ስር ያለውን "አድምጥ" ቁልፍ ይጫኑ።'
-                    : 'Tap "Listen" below the reply to play audio.'
-                );
                 continue;
               }
 
@@ -1003,7 +1195,13 @@ export const AiAssistantDrawer: React.FC = () => {
           return;
         }
 
-        cacheAudioUrl(cacheKey, encodePcmToWavBlob(pcmChunks, sampleRate, 1));
+        const wavBlob = encodePcmToWavBlob(pcmChunks, sampleRate, 1);
+        const wavUrl = cacheAudioUrl(cacheKey, wavBlob);
+
+        if (blockedByAutoplay) {
+          await playAudioUrl(msgId, wavUrl, token, wavBlob, trimmed);
+          return;
+        }
 
         if (started && activeSourcesRef.current.size === 0) {
           speakingMsgIdRef.current = null;
@@ -1043,17 +1241,32 @@ export const AiAssistantDrawer: React.FC = () => {
       language,
       playAudioUrl,
       playUnaryTts,
+      primeAudioElement,
       stopSpeaking,
     ]
   );
 
+  const handlePlayPendingAudio = () => {
+    const pending = pendingAudioRef.current;
+    if (!pending) return;
+    pendingAudioRef.current = null;
+    setHasPendingAudio(false);
+    setVoiceError(null);
+    setVoiceErrorNeedsReload(false);
+    playbackTokenRef.current += 1;
+    const token = playbackTokenRef.current;
+    void playAudioUrl(pending.msgId, pending.url, token, pending.blob, pending.text);
+  };
+
   const toggleSound = () => {
     setVoiceError(null);
+    setVoiceErrorNeedsReload(false);
     if (soundEnabledRef.current) {
       stopSpeaking();
       setSoundEnabled(false);
     } else {
-      ensureAudioContext();
+      primeAudioElement();
+      if (!isMobileBrowser()) ensureAudioContext();
       setSoundEnabled(true);
     }
   };
@@ -1546,8 +1759,10 @@ export const AiAssistantDrawer: React.FC = () => {
     stopListening();
     stopSpeaking();
     setVoiceError(null);
+    setVoiceErrorNeedsReload(false);
     if (soundEnabledRef.current) {
-      ensureAudioContext();
+      primeAudioElement();
+      if (!isMobileBrowser()) ensureAudioContext();
     }
 
     const userMsg: ChatMessage = {
@@ -1837,7 +2052,8 @@ export const AiAssistantDrawer: React.FC = () => {
     }
     stopSpeaking();
     if (soundEnabledRef.current) {
-      ensureAudioContext();
+      primeAudioElement();
+      if (!isMobileBrowser()) ensureAudioContext();
     }
     try {
       const recognition = new Ctor();
@@ -1872,6 +2088,7 @@ export const AiAssistantDrawer: React.FC = () => {
         if (recognitionRef.current === recognition) {
           recognitionRef.current = null;
         }
+        window.setTimeout(() => setAudioSessionPlayback(), 150);
       };
       recognitionRef.current = recognition;
       setIsListening(true);
@@ -1891,10 +2108,14 @@ export const AiAssistantDrawer: React.FC = () => {
 
   return (
     <>
+      <audio ref={audioRef} playsInline preload="auto" className="hidden" aria-hidden="true" />
       {!open && (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            if (soundEnabledRef.current) primeAudioElement();
+            setOpen(true);
+          }}
           className={`fixed z-40 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-700 bg-[#0F172A] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-blue-700 sm:px-4 ${
             isAuthenticated
               ? 'right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-5 lg:bottom-5'
@@ -2093,6 +2314,16 @@ export const AiAssistantDrawer: React.FC = () => {
             <div className="flex items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
               <span className="leading-snug">{voiceError}</span>
               <div className="flex shrink-0 items-center gap-1">
+                {hasPendingAudio && (
+                  <button
+                    type="button"
+                    onClick={handlePlayPendingAudio}
+                    className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Volume2 className="h-3 w-3" />
+                    <span>{isAm ? 'አጫውት' : 'Play'}</span>
+                  </button>
+                )}
                 {voiceErrorNeedsReload && (
                   <button
                     type="button"
@@ -2105,6 +2336,8 @@ export const AiAssistantDrawer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    pendingAudioRef.current = null;
+                    setHasPendingAudio(false);
                     setVoiceError(null);
                     setVoiceErrorNeedsReload(false);
                   }}
