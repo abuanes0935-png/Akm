@@ -64,11 +64,68 @@ interface SpeechRecognitionLike {
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 const SOUND_PREF_KEY = 'ab_ai_sound';
-const MAX_AUDIO_CACHE = 20;
+const TTS_PERSISTENT_CACHE = 'ab-ai-tts-v1';
+const MAX_AUDIO_CACHE = 30;
 const DEFAULT_TTS_SAMPLE_RATE = 24000;
 const FADE_IN_SAMPLES = 48;
 const UNDERRUN_FADE_SAMPLES = 16;
 const INITIAL_JITTER_BUFFER_SEC = 0.08;
+
+function hasSpeakableText(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+function buildTtsCacheKey(language: string, text: string): string {
+  const normalized = `${language}|${text.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 750)}`;
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash = ((hash << 5) + hash) ^ normalized.charCodeAt(i);
+  }
+  return `v1-${language}-${(hash >>> 0).toString(36)}-${normalized.length}`;
+}
+
+async function readPersistentTtsBlob(cacheKey: string): Promise<Blob | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(TTS_PERSISTENT_CACHE);
+    const match = await cache.match(`https://ab-ai-tts.local/${cacheKey}`);
+    if (!match) return null;
+    const blob = await match.blob();
+    return blob.size > 44 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writePersistentTtsBlob(cacheKey: string, blob: Blob): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window) || blob.size <= 44) return;
+  try {
+    const cache = await window.caches.open(TTS_PERSISTENT_CACHE);
+    const keys = await cache.keys();
+    if (keys.length >= MAX_AUDIO_CACHE) {
+      await cache.delete(keys[0]);
+    }
+    await cache.put(
+      `https://ab-ai-tts.local/${cacheKey}`,
+      new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/wav' } })
+    );
+  } catch {
+    // Ignore storage quota or opaque-origin errors
+  }
+}
+
+function pickBrowserVoice(isAmharic: boolean): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+  const prefix = isAmharic ? 'am' : 'en';
+  const matches = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+  if (matches.length === 0) return null;
+  const male = matches.find((v) =>
+    /male|man|daniel|david|alex|google uk english male|amehar|et-x-(ame|amd|amf)/i.test(v.name)
+  );
+  return male ?? matches[0];
+}
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -230,25 +287,31 @@ export const AiAssistantDrawer: React.FC = () => {
     }
   }, []);
 
-  const cacheAudioUrl = useCallback((msgId: string, blob: Blob): string => {
-    const cache = audioUrlCacheRef.current;
-    const existing = cache.get(msgId);
-    if (existing) {
-      URL.revokeObjectURL(existing);
-      cache.delete(msgId);
-    }
-    if (cache.size >= MAX_AUDIO_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey) {
-        const oldestUrl = cache.get(oldestKey);
-        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
-        cache.delete(oldestKey);
+  const cacheAudioUrl = useCallback(
+    (cacheKey: string, blob: Blob, persist = true): string => {
+      const cache = audioUrlCacheRef.current;
+      const existing = cache.get(cacheKey);
+      if (existing) {
+        URL.revokeObjectURL(existing);
+        cache.delete(cacheKey);
       }
-    }
-    const url = URL.createObjectURL(blob);
-    cache.set(msgId, url);
-    return url;
-  }, []);
+      if (cache.size >= MAX_AUDIO_CACHE) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) {
+          const oldestUrl = cache.get(oldestKey);
+          if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+          cache.delete(oldestKey);
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      cache.set(cacheKey, url);
+      if (persist) {
+        void writePersistentTtsBlob(cacheKey, blob);
+      }
+      return url;
+    },
+    []
+  );
 
   const stopSpeaking = useCallback(() => {
     playbackTokenRef.current += 1;
@@ -287,6 +350,13 @@ export const AiAssistantDrawer: React.FC = () => {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speechSynthesis cancel errors
+      }
+    }
     speakingMsgIdRef.current = null;
     loadingAudioMsgIdRef.current = null;
     setSpeakingMsgId(null);
@@ -303,6 +373,22 @@ export const AiAssistantDrawer: React.FC = () => {
       recognitionRef.current = null;
     }
     setIsListening(false);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const warmVoices = () => {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // Ignore unavailable voices
+      }
+    };
+    warmVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', warmVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', warmVoices);
+    };
   }, []);
 
   const clearAudioCache = useCallback(() => {
@@ -386,8 +472,109 @@ export const AiAssistantDrawer: React.FC = () => {
     [isAm]
   );
 
+  const speakWithBrowserVoice = useCallback(
+    (msgId: string, text: string, token: number, notice?: string): boolean => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+      if (playbackTokenRef.current !== token || !openRef.current) return false;
+      const voice = pickBrowserVoice(/[\u1200-\u137F]/.test(text) || isAm);
+      if (!voice) return false;
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(
+          text.replace(/[*`#•]/g, ' ').replace(/\s{2,}/g, ' ').trim()
+        );
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+        utterance.rate = 0.98;
+        utterance.pitch = 0.92;
+        utterance.onend = () => {
+          if (playbackTokenRef.current !== token) return;
+          speakingMsgIdRef.current = null;
+          setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        };
+        utterance.onerror = () => {
+          if (playbackTokenRef.current !== token) return;
+          speakingMsgIdRef.current = null;
+          setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        };
+        loadingAudioMsgIdRef.current = null;
+        speakingMsgIdRef.current = msgId;
+        setLoadingAudioMsgId(null);
+        setSpeakingMsgId(msgId);
+        if (notice) setVoiceError(notice);
+        window.speechSynthesis.speak(utterance);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [isAm]
+  );
+
+  const handleTtsUnavailable = useCallback(
+    (
+      msgId: string,
+      text: string,
+      token: number,
+      reason: 'quota' | 'offline' | 'bad_request' | 'auth' | 'unavailable',
+      retryAfter?: string
+    ) => {
+      if (playbackTokenRef.current !== token) return;
+      const fallbackNotice =
+        reason === 'quota'
+          ? isAm
+            ? 'የዛሬው የAI ድምጽ ገደብ ስለሞላ በመሣሪያዎ ድምጽ እየተነበበ ነው።'
+            : 'Daily AI voice limit reached. Playing with your device voice.'
+          : reason === 'offline'
+          ? isAm
+            ? 'ከመስመር ውጭ ስለሆኑ በመሣሪያዎ ድምጽ እየተነበበ ነው።'
+            : 'Offline — playing with your device voice.'
+          : undefined;
+
+      if (reason !== 'auth' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
+        return;
+      }
+
+      if (reason === 'quota') {
+        const retryNote = retryAfter ? (isAm ? ` (${retryAfter})` : ` (${retryAfter})`) : '';
+        setVoiceError(
+          isAm
+            ? `የዛሬው ነጻ የድምጽ ገደብ ተሞልቷል${retryNote}። መልሱን በጽሁፍ ማንበብ ይችላሉ፤ ነገ ይታደሳል ወይም በ Settings > Secrets የክፍያ ቁልፍ ማገናኘት ይችላሉ።`
+            : `Daily free voice limit reached${retryNote}. Read the text reply, retry later, or select a paid key in Settings > Secrets.`
+        );
+      } else if (reason === 'offline') {
+        setVoiceError(
+          isAm
+            ? 'አዲስ ድምጽ ለማመንጨት የኢንተርኔት ግንኙነት ያስፈልጋል።'
+            : 'Internet connection is required to play new voice replies.'
+        );
+      } else if (reason === 'auth') {
+        setVoiceError(
+          isAm
+            ? 'የድምጽ አገልግሎቱ ቁልፍ ማረጋገጫ ያስፈልገዋል። በ Settings > Secrets ያረጋግጡ።'
+            : 'Voice service requires a valid API key. Please check Settings > Secrets.'
+        );
+      } else if (reason === 'bad_request') {
+        setVoiceError(
+          isAm ? 'ይህን መልእክት በድምጽ ማንበብ አልተቻለም።' : 'Could not read this message aloud.'
+        );
+      } else {
+        setVoiceError(
+          isAm ? 'የድምጽ አገልግሎት ጊዜያዊ ችግር አጋጥሞታል። እባክዎ ትንሽ ቆይተው ይሞክሩ።' : 'Voice service is temporarily unavailable. Please try again shortly.'
+        );
+      }
+    },
+    [isAm, speakWithBrowserVoice]
+  );
+
   const playUnaryTts = useCallback(
-    async (msgId: string, text: string, controller: AbortController, token: number) => {
+    async (
+      msgId: string,
+      cacheKey: string,
+      text: string,
+      controller: AbortController,
+      token: number
+    ) => {
       const res = await fetch('/api/ai/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -398,13 +585,20 @@ export const AiAssistantDrawer: React.FC = () => {
       if (controller.signal.aborted || playbackTokenRef.current !== token) return;
 
       if (!res.ok) {
-        const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
-        const detail = errPayload.error ? ` (${res.status})` : '';
-        setVoiceError(
-          isAm
-            ? `ድምጽ ማዘጋጀት አልተቻለም${detail}።`
-            : `Could not generate voice audio${detail}.`
-        );
+        const errPayload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          retryAfter?: string;
+        };
+        if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') return;
+        if (res.status === 429) {
+          handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
+        } else if (res.status === 401 || res.status === 403) {
+          handleTtsUnavailable(msgId, text, token, 'auth');
+        } else if (res.status === 400) {
+          handleTtsUnavailable(msgId, text, token, 'bad_request');
+        } else {
+          handleTtsUnavailable(msgId, text, token, 'unavailable');
+        }
         return;
       }
 
@@ -414,16 +608,16 @@ export const AiAssistantDrawer: React.FC = () => {
       const audioBlob = rawBlob.type
         ? rawBlob
         : new Blob([rawBlob], { type: 'audio/wav' });
-      const url = cacheAudioUrl(msgId, audioBlob);
+      const url = cacheAudioUrl(cacheKey, audioBlob);
       await playAudioUrl(msgId, url, token);
     },
-    [cacheAudioUrl, isAm, language, playAudioUrl]
+    [cacheAudioUrl, handleTtsUnavailable, language, playAudioUrl]
   );
 
   const speakText = useCallback(
     async (msgId: string, text: string) => {
       const trimmed = text.trim();
-      if (!trimmed) return;
+      if (!trimmed || !hasSpeakableText(trimmed)) return;
 
       if (speakingMsgIdRef.current === msgId || loadingAudioMsgIdRef.current === msgId) {
         stopSpeaking();
@@ -433,22 +627,27 @@ export const AiAssistantDrawer: React.FC = () => {
       stopSpeaking();
       setVoiceError(null);
       const token = playbackTokenRef.current;
+      const cacheKey = buildTtsCacheKey(language, trimmed);
 
       // Unlock Web Audio synchronously while still inside the user gesture
       const ctx = ensureAudioContext();
 
-      const cachedUrl = audioUrlCacheRef.current.get(msgId);
+      const cachedUrl = audioUrlCacheRef.current.get(cacheKey);
       if (cachedUrl) {
         await playAudioUrl(msgId, cachedUrl, token);
         return;
       }
 
+      const persistedBlob = await readPersistentTtsBlob(cacheKey);
+      if (playbackTokenRef.current !== token || !openRef.current) return;
+      if (persistedBlob) {
+        const url = cacheAudioUrl(cacheKey, persistedBlob, false);
+        await playAudioUrl(msgId, url, token);
+        return;
+      }
+
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setVoiceError(
-          isAm
-            ? 'አዲስ ድምጽ ለማመንጨት የኢንተርኔት ግንኙነት ያስፈልጋል።'
-            : 'Internet connection is required to play new voice replies.'
-        );
+        handleTtsUnavailable(msgId, trimmed, token, 'offline');
         return;
       }
 
@@ -459,7 +658,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
       try {
         if (!ctx) {
-          await playUnaryTts(msgId, trimmed, controller, token);
+          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
           return;
         }
 
@@ -473,23 +672,26 @@ export const AiAssistantDrawer: React.FC = () => {
         if (controller.signal.aborted || playbackTokenRef.current !== token) return;
 
         if (!res.ok || !res.body) {
+          const errPayload = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            retryAfter?: string;
+          };
+          if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') {
+            return;
+          }
           if (res.status === 429) {
-            setVoiceError(
-              isAm
-                ? 'የዛሬው የድምጽ አገልግሎት ገደብ ተጠናቋል። መልሱን በጽሁፍ ማንበብ ይችላሉ።'
-                : 'Daily voice limit reached. You can still read the text reply.'
-            );
+            handleTtsUnavailable(msgId, trimmed, token, 'quota', errPayload.retryAfter);
             return;
           }
-          if (res.status === 403 || res.status === 400 || res.status === 504) {
-            setVoiceError(
-              isAm
-                ? `ድምጽ ማዘጋጀት አልተቻለም (${res.status})። እባክዎ ትንሽ ቆይተው ይሞክሩ።`
-                : `Voice request unavailable (${res.status}). Please try again shortly.`
-            );
+          if (res.status === 401 || res.status === 403) {
+            handleTtsUnavailable(msgId, trimmed, token, 'auth');
             return;
           }
-          await playUnaryTts(msgId, trimmed, controller, token);
+          if (res.status === 504) {
+            handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
+            return;
+          }
+          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
           return;
         }
 
@@ -628,11 +830,11 @@ export const AiAssistantDrawer: React.FC = () => {
         if (controller.signal.aborted || playbackTokenRef.current !== token) return;
 
         if (pcmChunks.length === 0) {
-          await playUnaryTts(msgId, trimmed, controller, token);
+          await playUnaryTts(msgId, cacheKey, trimmed, controller, token);
           return;
         }
 
-        cacheAudioUrl(msgId, encodePcmToWavBlob(pcmChunks, sampleRate, 1));
+        cacheAudioUrl(cacheKey, encodePcmToWavBlob(pcmChunks, sampleRate, 1));
 
         if (started && activeSourcesRef.current.size === 0) {
           speakingMsgIdRef.current = null;
@@ -643,9 +845,7 @@ export const AiAssistantDrawer: React.FC = () => {
         if (playbackTokenRef.current !== token) return;
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
-        setVoiceError(
-          isAm ? 'የድምጽ አገልግሎት ጊዜያዊ ችግር አጋጥሞታል።' : 'Voice service is temporarily unavailable.'
-        );
+        handleTtsUnavailable(msgId, trimmed, token, 'unavailable');
       } finally {
         if (audioAbortRef.current === controller) {
           audioAbortRef.current = null;
@@ -656,7 +856,15 @@ export const AiAssistantDrawer: React.FC = () => {
         }
       }
     },
-    [cacheAudioUrl, ensureAudioContext, isAm, language, playAudioUrl, playUnaryTts, stopSpeaking]
+    [
+      cacheAudioUrl,
+      ensureAudioContext,
+      handleTtsUnavailable,
+      language,
+      playAudioUrl,
+      playUnaryTts,
+      stopSpeaking,
+    ]
   );
 
   const toggleSound = () => {

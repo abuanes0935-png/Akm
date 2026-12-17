@@ -99,15 +99,57 @@ function isRateLimitError(message: string): boolean {
   );
 }
 
+function isInvalidArgError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    message.includes('400') ||
+    message.includes('INVALID_ARGUMENT') ||
+    lower.includes('invalid argument') ||
+    lower.includes('unsupported language') ||
+    lower.includes('language')
+  );
+}
+
+function isApiKeyInvalidError(message: string): boolean {
+  return message.includes('API_KEY_INVALID') || message.toLowerCase().includes('api key not valid');
+}
+
+function extractRetryHint(message: string): string | undefined {
+  const match = message.match(/retry in\s+([0-9hms.\s]+?)(?:\.|,| or |$)/i);
+  return match?.[1]?.trim() || undefined;
+}
+
+let lastTtsRetryHint: string | undefined;
+
 function markTtsModelCooldown(model: string, errMessage: string): void {
   const isDaily = errMessage.toLowerCase().includes('per day');
   const durationMs = isDaily ? 30 * 60_000 : 2 * 60_000;
   ttsModelCooldownUntil.set(model, Date.now() + durationMs);
+  const hint = extractRetryHint(errMessage);
+  if (hint) lastTtsRetryHint = hint;
 }
 
 function getAvailableTtsModels(): string[] {
   const now = Date.now();
-  return TTS_MODELS.filter((m) => (ttsModelCooldownUntil.get(m) ?? 0) <= now);
+  const available = TTS_MODELS.filter((m) => (ttsModelCooldownUntil.get(m) ?? 0) <= now);
+  if (available.length > 0) lastTtsRetryHint = undefined;
+  return available;
+}
+
+function parseRequestBody<T extends object>(raw: unknown): T {
+  if (raw && typeof raw === 'object') return raw as T;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') return parsed as T;
+      } catch {
+        // Ignore invalid text/plain JSON
+      }
+    }
+  }
+  return {} as T;
 }
 
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
@@ -235,11 +277,13 @@ const AMHARIC_SPEECH_REPLACEMENTS: Array<[RegExp, string]> = [
 function sanitizeTextForSpeech(raw: unknown, isAmharic: boolean): string {
   if (typeof raw !== 'string') return '';
   let text = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF]/g, ' ')
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/\*(.*?)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[ \t]*[#•▪*-]+[ \t]*/gm, '')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/["“”‘’[\]{}<>~^\\]/g, ' ')
     .replace(/\r\n/g, '\n');
 
   if (isAmharic) {
@@ -369,6 +413,14 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '512kb' }));
+  app.use(express.text({ type: 'text/plain', limit: '512kb' }));
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      res.status(400).json({ error: 'INVALID_JSON' });
+      return;
+    }
+    next(err);
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -380,7 +432,7 @@ async function startServer() {
       return;
     }
 
-    const built = buildChatPrompt((req.body ?? {}) as AiChatRequestBody);
+    const built = buildChatPrompt(parseRequestBody<AiChatRequestBody>(req.body));
     if (!built.message) {
       res.status(400).json({ error: 'Message is required.' });
       return;
@@ -505,13 +557,21 @@ async function startServer() {
   });
 
   const parseTtsInput = (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as AiTtsRequestBody;
+    const body = parseRequestBody<AiTtsRequestBody>(req.body);
     const rawText = typeof body.text === 'string' ? body.text : '';
     const hasEthiopic = /[\u1200-\u137F]/.test(rawText);
     const isAmharic = hasEthiopic || body.language === 'am';
-    const spokenText = sanitizeTextForSpeech(rawText, isAmharic);
+    let spokenText = sanitizeTextForSpeech(rawText, isAmharic);
+    if (!/[\p{L}\p{N}]/u.test(spokenText)) {
+      const fallback = rawText
+        .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF*`#]/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 750);
+      spokenText = /[\p{L}\p{N}]/u.test(fallback) ? fallback : '';
+    }
     if (!spokenText) {
-      res.status(400).json({ error: 'Text is required for speech generation.' });
+      res.status(400).json({ error: 'EMPTY_SPEECH_TEXT' });
       return null;
     }
     const requestedVoice = typeof body.voice === 'string' ? body.voice.trim() : '';
@@ -534,6 +594,35 @@ async function startServer() {
         annotations: [{ type: 'speech_metadata' as const, style: speechStyle }],
       },
     ];
+  };
+
+  const simplifyForSafeTts = (text: string): string =>
+    text
+      .replace(/[^\p{L}\p{N}\s.,!?።፣፤'-]/gu, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, 350);
+
+  const sendTtsFailure = (res: Response, lastErrorMessage: string, sawRateLimit: boolean) => {
+    if (sawRateLimit) {
+      res.status(429).json({
+        error: 'TTS_QUOTA_EXCEEDED',
+        ...(lastTtsRetryHint ? { retryAfter: lastTtsRetryHint } : {}),
+      });
+      return;
+    }
+    if (isApiKeyInvalidError(lastErrorMessage)) {
+      res.status(401).json({ error: 'API_KEY_INVALID' });
+      return;
+    }
+    const statusCode =
+      lastErrorMessage.includes('403') || lastErrorMessage.includes('PERMISSION_DENIED')
+        ? 403
+        : lastErrorMessage.toLowerCase().includes('timeout')
+        ? 504
+        : 502;
+    console.warn(`[TTS] failed (${statusCode}): ${lastErrorMessage.slice(0, 220)}`);
+    res.status(statusCode).json({ error: lastErrorMessage });
   };
 
   app.post('/api/ai/tts/stream', rateLimitMiddleware, async (req: Request, res: Response) => {
@@ -565,7 +654,7 @@ async function startServer() {
 
     const models = getAvailableTtsModels();
     if (models.length === 0) {
-      res.status(429).json({ error: 'TTS_QUOTA_EXCEEDED' });
+      sendTtsFailure(res, 'TTS_QUOTA_EXCEEDED', true);
       return;
     }
 
@@ -583,7 +672,12 @@ async function startServer() {
     let lastErrorMessage = 'Failed to stream assistant speech.';
     let sawRateLimit = false;
 
-    const pipeModel = async (model: string, speechLanguage?: string) => {
+    const pipeModel = async (
+      model: string,
+      speechLanguage?: string,
+      overrideText?: string,
+      useStyle = true
+    ) => {
       const speechEntry: { voice: string; language?: string } = { voice };
       if (speechLanguage) {
         speechEntry.language = speechLanguage;
@@ -591,7 +685,7 @@ async function startServer() {
       const stream = await audioAi.interactions.create(
         {
           model,
-          input: buildTtsInput(spokenText, speechStyle),
+          input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
           response_format: { type: 'audio' },
           generation_config: { speech_config: [speechEntry] },
           stream: true,
@@ -618,39 +712,32 @@ async function startServer() {
 
     try {
       for (const model of models) {
-        if (clientClosed) break;
-        try {
-          await pipeModel(model, isAmharic ? 'am-ET' : 'en-US');
-          if (headersSent) break;
-        } catch (err) {
-          if (clientClosed || headersSent) throw err;
-          const msg = err instanceof Error ? err.message : '';
-          lastErrorMessage = msg || lastErrorMessage;
-          if (isRateLimitError(msg)) {
-            sawRateLimit = true;
-            markTtsModelCooldown(model, msg);
-            continue;
-          }
-          if (
-            isAmharic &&
-            (msg.includes('400') || msg.toLowerCase().includes('language') || msg.includes('INVALID_ARGUMENT'))
-          ) {
-            try {
-              await pipeModel(model, undefined);
-              if (headersSent) break;
-            } catch (retryErr) {
-              if (clientClosed || headersSent) throw retryErr;
-              const retryMsg = retryErr instanceof Error ? retryErr.message : '';
-              lastErrorMessage = retryMsg || lastErrorMessage;
-              if (isRateLimitError(retryMsg)) {
-                sawRateLimit = true;
-                markTtsModelCooldown(model, retryMsg);
-              }
-              continue;
+        if (clientClosed || headersSent) break;
+        const attempts: Array<{ lang?: string; text?: string; style: boolean }> = [
+          { lang: isAmharic ? 'am-ET' : 'en-US', style: true },
+          { lang: undefined, style: false },
+          { lang: undefined, text: simplifyForSafeTts(spokenText), style: false },
+        ];
+        for (const attempt of attempts) {
+          if (clientClosed || headersSent) break;
+          if (attempt.text !== undefined && !/[\p{L}\p{N}]/u.test(attempt.text)) break;
+          try {
+            await pipeModel(model, attempt.lang, attempt.text, attempt.style);
+            if (headersSent) break;
+          } catch (err) {
+            if (clientClosed || headersSent) throw err;
+            const msg = err instanceof Error ? err.message : '';
+            lastErrorMessage = msg || lastErrorMessage;
+            if (isRateLimitError(msg)) {
+              sawRateLimit = true;
+              markTtsModelCooldown(model, msg);
+              break;
             }
+            if (isApiKeyInvalidError(msg)) break;
+            if (!isInvalidArgError(msg)) break;
           }
-          continue;
         }
+        if (isApiKeyInvalidError(lastErrorMessage)) break;
       }
 
       if (headersSent && !clientClosed && recordedChunks.length > 0) {
@@ -659,16 +746,7 @@ async function startServer() {
 
       if (!res.writableEnded) {
         if (!headersSent) {
-          const statusCode = sawRateLimit
-            ? 429
-            : lastErrorMessage.includes('403') || lastErrorMessage.includes('PERMISSION_DENIED')
-            ? 403
-            : lastErrorMessage.toLowerCase().includes('timeout')
-            ? 504
-            : 502;
-          res.status(statusCode).json({
-            error: sawRateLimit ? 'TTS_QUOTA_EXCEEDED' : lastErrorMessage,
-          });
+          sendTtsFailure(res, lastErrorMessage, sawRateLimit);
         } else {
           res.end();
         }
@@ -678,14 +756,7 @@ async function startServer() {
         if (!headersSent) {
           const errMessage =
             error instanceof Error ? error.message : 'Failed to stream assistant speech.';
-          const statusCode = isRateLimitError(errMessage)
-            ? 429
-            : errMessage.includes('403') || errMessage.includes('PERMISSION_DENIED')
-            ? 403
-            : 500;
-          res.status(statusCode).json({
-            error: isRateLimitError(errMessage) ? 'TTS_QUOTA_EXCEEDED' : errMessage,
-          });
+          sendTtsFailure(res, errMessage, isRateLimitError(errMessage));
         } else {
           res.end();
         }
@@ -716,11 +787,16 @@ async function startServer() {
 
     const models = getAvailableTtsModels();
     if (models.length === 0) {
-      res.status(429).json({ error: 'TTS_QUOTA_EXCEEDED' });
+      sendTtsFailure(res, 'TTS_QUOTA_EXCEEDED', true);
       return;
     }
 
-    const runTts = (model: string, speechLanguage?: string) => {
+    const runTts = (
+      model: string,
+      speechLanguage?: string,
+      overrideText?: string,
+      useStyle = true
+    ) => {
       const speechEntry: { voice: string; language?: string } = { voice };
       if (speechLanguage) {
         speechEntry.language = speechLanguage;
@@ -728,7 +804,7 @@ async function startServer() {
       return audioAi.interactions.create(
         {
           model,
-          input: buildTtsInput(spokenText, speechStyle),
+          input: buildTtsInput(overrideText ?? spokenText, useStyle ? speechStyle : ''),
           response_format: { type: 'audio' },
           generation_config: { speech_config: [speechEntry] },
           store: false,
@@ -741,55 +817,43 @@ async function startServer() {
     let sawRateLimit = false;
 
     for (const model of models) {
-      try {
-        let interaction;
+      const attempts: Array<{ lang?: string; text?: string; style: boolean }> = [
+        { lang: isAmharic ? 'am-ET' : 'en-US', style: true },
+        { lang: undefined, style: false },
+        { lang: undefined, text: simplifyForSafeTts(spokenText), style: false },
+      ];
+      for (const attempt of attempts) {
+        if (attempt.text !== undefined && !/[\p{L}\p{N}]/u.test(attempt.text)) break;
         try {
-          interaction = await runTts(model, isAmharic ? 'am-ET' : 'en-US');
-        } catch (firstErr) {
-          const msg = firstErr instanceof Error ? firstErr.message : '';
-          if (
-            isAmharic &&
-            !isRateLimitError(msg) &&
-            (msg.includes('400') || msg.toLowerCase().includes('language') || msg.includes('INVALID_ARGUMENT'))
-          ) {
-            interaction = await runTts(model, undefined);
-          } else {
-            throw firstErr;
+          const interaction = await runTts(model, attempt.lang, attempt.text, attempt.style);
+          const audio = interaction.output_audio;
+          if (!audio?.data) continue;
+
+          const wavBuffer = Buffer.from(audio.data, 'base64');
+          if (wavBuffer.length > 44 && wavBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
+            setCachedTtsPcm(cacheKey, wavBuffer.subarray(44));
           }
-        }
-
-        const audio = interaction.output_audio;
-        if (!audio?.data) continue;
-
-        const wavBuffer = Buffer.from(audio.data, 'base64');
-        if (wavBuffer.length > 44 && wavBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
-          setCachedTtsPcm(cacheKey, wavBuffer.subarray(44));
-        }
-        res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
-        res.setHeader('Cache-Control', 'no-store');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.send(wavBuffer);
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        lastErrorMessage = msg || lastErrorMessage;
-        if (isRateLimitError(msg)) {
-          sawRateLimit = true;
-          markTtsModelCooldown(model, msg);
+          res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.send(wavBuffer);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          lastErrorMessage = msg || lastErrorMessage;
+          if (isRateLimitError(msg)) {
+            sawRateLimit = true;
+            markTtsModelCooldown(model, msg);
+            break;
+          }
+          if (isApiKeyInvalidError(msg)) break;
+          if (!isInvalidArgError(msg)) break;
         }
       }
+      if (isApiKeyInvalidError(lastErrorMessage)) break;
     }
 
-    const statusCode = sawRateLimit
-      ? 429
-      : lastErrorMessage.includes('403') || lastErrorMessage.includes('PERMISSION_DENIED')
-      ? 403
-      : lastErrorMessage.toLowerCase().includes('timeout')
-      ? 504
-      : 502;
-    res.status(statusCode).json({
-      error: sawRateLimit ? 'TTS_QUOTA_EXCEEDED' : lastErrorMessage,
-    });
+    sendTtsFailure(res, lastErrorMessage, sawRateLimit);
   });
 
   if (process.env.NODE_ENV !== 'production') {
