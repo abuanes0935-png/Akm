@@ -94,25 +94,25 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: './pwa-192x192.png?v=2',
+              src: './pwa-192x192.png?v=3',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-512x512.png?v=2',
+              src: './pwa-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: './pwa-maskable-192x192.png?v=2',
+              src: './pwa-maskable-192x192.png?v=3',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: './pwa-maskable-512x512.png?v=2',
+              src: './pwa-maskable-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -120,12 +120,29 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/index.html', '**/manifest.webmanifest'],
           ignoreURLParametersMatching: [/^v$/],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallback: null,
           runtimeCaching: [
+            {
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/__'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'ab-pages-v2',
+                networkTimeoutSeconds: 8,
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -159,6 +176,7 @@ export default defineConfig(() => {
         devOptions: {
           enabled: true,
           type: 'classic',
+          navigateFallbackAllowlist: [/^\/__never_match__$/],
           suppressWarnings: true,
         },
       }),

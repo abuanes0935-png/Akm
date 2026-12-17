@@ -84,10 +84,10 @@ export function usePWAInstall() {
     };
   }, []);
 
-  const install = useCallback(async (): Promise<boolean> => {
+  const install = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     const promptEvent =
       deferredPrompt ?? (typeof window !== 'undefined' ? (window as PwaWindow).__abDeferredInstallPrompt ?? null : null);
-    if (!promptEvent) return false;
+    if (!promptEvent) return 'unavailable';
     try {
       await promptEvent.prompt();
       const { outcome } = await promptEvent.userChoice;
@@ -95,13 +95,13 @@ export function usePWAInstall() {
       (window as PwaWindow).__abDeferredInstallPrompt = null;
       if (outcome === 'accepted') {
         setIsInstalled(true);
-        return true;
+        return 'accepted';
       }
-      return false;
+      return 'dismissed';
     } catch {
       setDeferredPrompt(null);
       (window as PwaWindow).__abDeferredInstallPrompt = null;
-      return false;
+      return 'unavailable';
     }
   }, [deferredPrompt]);
 

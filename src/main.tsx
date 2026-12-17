@@ -5,13 +5,17 @@ import './index.css';
 const rootEl = document.getElementById('root');
 
 function renderBootFallback(message: string) {
-  if (!rootEl || rootEl.childElementCount > 0) return;
+  if (!rootEl) return;
+  const stillShowingSplash = Boolean(document.getElementById('ab-boot-splash'));
+  if (rootEl.childElementCount > 0 && !stillShowingSplash) return;
+  const safeMessage = message.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   rootEl.innerHTML = `
-    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f8fafc;font-family:system-ui,sans-serif;color:#0f172a;">
-      <div style="max-width:420px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;text-align:center;">
-        <h1 style="font-size:18px;font-weight:600;margin:0 0 8px;">ab mobil.com</h1>
-        <p style="font-size:13px;color:#475569;margin:0 0 16px;word-break:break-word;">${message.replace(/</g, '&lt;')}</p>
-        <button onclick="window.location.reload()" style="background:#2563eb;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;cursor:pointer;">Reload Application</button>
+    <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0A162E;font-family:'Public Sans','Noto Sans Ethiopic',system-ui,sans-serif;color:#F8FAFC;">
+      <div style="max-width:360px;width:100%;background:#0F172A;border:1px solid #1E293B;border-radius:16px;padding:24px;text-align:center;">
+        <h1 style="font-size:18px;font-weight:600;margin:0 0 8px;color:#FFFFFF;">ab mobil.com</h1>
+        <p style="font-size:13px;color:#CBD5E1;margin:0 0 8px;line-height:1.5;">አፑ ሲከፈት ችግር አጋጥሟል። እንደገና ለመጫን ከታች ያለውን ቁልፍ ይጫኑ።</p>
+        <p style="font-size:11px;color:#94A3B8;margin:0 0 16px;word-break:break-word;">${safeMessage}</p>
+        <button type="button" onclick="window.__abResetAndReload ? window.__abResetAndReload() : window.location.reload()" style="width:100%;min-height:44px;background:#2563EB;color:#FFFFFF;border:none;border-radius:10px;padding:10px 18px;font-size:13px;font-weight:600;cursor:pointer;">እንደገና ጫን / Reload</button>
       </div>
     </div>
   `;
@@ -33,7 +37,26 @@ interface EarlyBeforeInstallPromptEvent extends Event {
 
 const pwaWindow = window as Window & {
   __abDeferredInstallPrompt?: EarlyBeforeInstallPromptEvent | null;
+  __abAppMounted?: boolean;
 };
+
+pwaWindow.__abAppMounted = true;
+try {
+  sessionStorage.removeItem('ab_boot_retry');
+} catch {
+  // Ignore private-mode storage restrictions
+}
+
+// Clean up one-shot cache-bust parameter added by the boot recovery script.
+try {
+  const current = new URL(window.location.href);
+  if (current.searchParams.has('_r')) {
+    current.searchParams.delete('_r');
+    window.history.replaceState({}, '', current.toString());
+  }
+} catch {
+  // Ignore history errors
+}
 
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
@@ -48,8 +71,34 @@ if ('serviceWorker' in navigator) {
   const registerPwaWorker = async () => {
     try {
       const isDev = import.meta.env.DEV;
+      const inIframe = (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
       const swUrl = isDev ? '/dev-sw.js?dev-sw' : './sw.js';
       const swScope = isDev ? '/' : './';
+
+      // Purge any legacy precached index.html so auth-gated proxies never stall on a stale HTML shell.
+      if ('caches' in window) {
+        const cacheNames = await caches.keys().catch(() => []);
+        await Promise.all(
+          cacheNames
+            .filter((name) => name.includes('workbox-precache'))
+            .map(async (name) => {
+              const cache = await caches.open(name);
+              const keys = await cache.keys();
+              await Promise.all(
+                keys
+                  .filter((req) => req.url.includes('index.html') || new URL(req.url).pathname === '/')
+                  .map((req) => cache.delete(req))
+              );
+            })
+        );
+      }
+
       const existing = await navigator.serviceWorker.getRegistrations();
       for (const reg of existing) {
         const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
@@ -58,10 +107,29 @@ if ('serviceWorker' in navigator) {
           await reg.unregister().catch(() => {});
         }
       }
+
+      // Unregister/skip dev SW inside embedded preview iframes so partitioned previews cannot leave a stale shell.
+      if (isDev && inIframe) {
+        await Promise.all(existing.map((reg) => reg.unregister().catch(() => {})));
+        return;
+      }
+
       const registration = await navigator.serviceWorker.register(swUrl, {
         scope: swScope,
         type: 'classic',
         updateViaCache: 'none',
+      });
+      if (registration.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      registration.addEventListener('updatefound', () => {
+        const next = registration.installing;
+        if (!next) return;
+        next.addEventListener('statechange', () => {
+          if (next.state === 'installed' && registration.waiting) {
+            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
       });
       void registration.update().catch(() => {});
     } catch {

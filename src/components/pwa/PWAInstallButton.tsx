@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Copy, Download, ExternalLink, MoreVertical, Share, X } from 'lucide-react';
 import { useShopStore } from '../../context/ShopStoreContext';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
@@ -18,14 +19,44 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const currentUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
+
+  useEffect(() => {
+    if (!showGuide) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGuide(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showGuide]);
 
   const handleCopyUrl = async () => {
     if (!currentUrl) return;
-    try {
-      await navigator.clipboard.writeText(currentUrl);
+    const markCopied = () => {
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2000);
+    };
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentUrl);
+        markCopied();
+        return;
+      }
+    } catch {
+      // Fall through to legacy copy path for embedded preview iframes
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = currentUrl;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) markCopied();
+      else setCopiedUrl(false);
     } catch {
       setCopiedUrl(false);
     }
@@ -41,9 +72,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const handleClick = async () => {
     if (isInstallable) {
-      const accepted = await install();
-      if (!accepted && !isInstalled) {
-        // User dismissed native prompt; keep button available silently.
+      const outcome = await install();
+      if (outcome === 'unavailable') {
+        setShowGuide(true);
       }
       return;
     }
@@ -70,18 +101,20 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         {variant === 'header' && <span className="sm:hidden">{isAm ? 'ጫን' : 'Install'}</span>}
       </button>
 
-      {showGuide && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pwa-install-guide-title"
-          onClick={() => setShowGuide(false)}
-        >
+      {showGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[1px]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pwa-install-guide-title"
+            onClick={() => setShowGuide(false)}
           >
+            <div
+              className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <BrandLogo
@@ -244,16 +277,30 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </ol>
             )}
 
+            {!isInIframe && currentUrl && (
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUrl()}
+                  className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
+                >
+                  {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{copiedUrl ? (isAm ? 'ተቀድቷል' : 'Copied') : isAm ? 'ሊንክ ቅዳ' : 'Copy Link'}</span>
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="mt-5 min-h-[42px] w-full rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800"
+              className="mt-3 min-h-[42px] w-full rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800"
             >
               {isAm ? 'ተረድቻለሁ' : 'Got it'}
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </>
   );
 };

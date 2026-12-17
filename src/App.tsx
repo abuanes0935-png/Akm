@@ -3,6 +3,7 @@ import { ShopStoreProvider, useShopStore } from './context/ShopStoreContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { AiAssistantDrawer } from './components/ai/AiAssistantDrawer';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { BrandLogo } from './components/ui/BrandLogo';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ProductsPage } from './pages/ProductsPage';
@@ -29,8 +30,13 @@ const PageRouter: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600" />
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-[#0A162E] text-white">
+        <BrandLogo
+          variant="icon"
+          alt="AB Mobile"
+          className="h-14 w-14 rounded-2xl object-cover ring-1 ring-slate-700/80"
+        />
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-600 border-t-sky-400" />
       </div>
     );
   }
