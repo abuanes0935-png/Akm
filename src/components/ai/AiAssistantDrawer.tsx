@@ -302,6 +302,7 @@ export const AiAssistantDrawer: React.FC = () => {
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUnlockedRef = useRef<boolean>(false);
+  const primeTokenRef = useRef<number>(0);
   const pendingAudioRef = useRef<{
     msgId: string;
     url: string;
@@ -356,20 +357,24 @@ export const AiAssistantDrawer: React.FC = () => {
         audioRef.current = el;
       }
       const audio = audioRef.current;
-      if (!audioUnlockedRef.current && audio.paused) {
+      if (!audioUnlockedRef.current && audio.paused && !speakingMsgIdRef.current) {
+        const myPrimeToken = ++primeTokenRef.current;
         audio.muted = true;
         audio.src = SILENT_WAV_DATA_URI;
         const p = audio.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
             audioUnlockedRef.current = true;
+            if (primeTokenRef.current !== myPrimeToken) return;
             if (audio.src === SILENT_WAV_DATA_URI) {
               audio.pause();
               audio.currentTime = 0;
             }
             audio.muted = false;
           }).catch(() => {
-            audio.muted = false;
+            if (primeTokenRef.current === myPrimeToken) {
+              audio.muted = false;
+            }
           });
         } else {
           audio.muted = false;
@@ -614,6 +619,7 @@ export const AiAssistantDrawer: React.FC = () => {
         el.preload = 'auto';
         audioRef.current = el;
       }
+      primeTokenRef.current += 1;
       const audio = audioRef.current;
       audio.onended = null;
       audio.onerror = null;
@@ -621,6 +627,11 @@ export const AiAssistantDrawer: React.FC = () => {
       audio.muted = false;
       audio.volume = 1;
       audio.src = url;
+      try {
+        audio.load();
+      } catch {
+        // Ignore load() errors on restricted WebViews
+      }
 
       const handlePlaybackFailure = async () => {
         if (playbackTokenRef.current !== token || !openRef.current) return;
@@ -689,12 +700,15 @@ export const AiAssistantDrawer: React.FC = () => {
       setSpeakingMsgId(msgId);
 
       // Start play() synchronously with zero preceding await so mobile user-gesture activation holds.
-      const playPromise = audio.play();
       try {
-        const playResult = await Promise.race([
-          playPromise.then(() => 'ok' as const),
-          new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 8000)),
-        ]);
+        const playPromise = audio.play();
+        const playResult =
+          playPromise && typeof playPromise.then === 'function'
+            ? await Promise.race([
+                playPromise.then(() => 'ok' as const),
+                new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 8000)),
+              ])
+            : 'ok';
         if (playbackTokenRef.current !== token) return;
         if (playResult === 'ok') {
           audioUnlockedRef.current = true;
@@ -703,6 +717,11 @@ export const AiAssistantDrawer: React.FC = () => {
           return;
         }
         audio.pause();
+        if (blob && (await playBlobViaAudioContext(msgId, blob, token))) {
+          pendingAudioRef.current = null;
+          setHasPendingAudio(false);
+          return;
+        }
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         pendingAudioRef.current = { msgId, url, blob, text: fallbackText };
@@ -717,6 +736,11 @@ export const AiAssistantDrawer: React.FC = () => {
         const name = err instanceof Error ? err.name : '';
         if (name === 'AbortError') return;
         if (name === 'NotAllowedError') {
+          if (blob && (await playBlobViaAudioContext(msgId, blob, token))) {
+            pendingAudioRef.current = null;
+            setHasPendingAudio(false);
+            return;
+          }
           speakingMsgIdRef.current = null;
           setSpeakingMsgId(null);
           pendingAudioRef.current = { msgId, url, blob, text: fallbackText };
@@ -859,7 +883,7 @@ export const AiAssistantDrawer: React.FC = () => {
       }, TTS_UNARY_TIMEOUT_MS);
 
       try {
-        const res = await fetch('./api/ai/tts', {
+        const res = await fetch('/api/ai/tts', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -890,6 +914,8 @@ export const AiAssistantDrawer: React.FC = () => {
           if (res.status === 400 && errPayload.error === 'EMPTY_SPEECH_TEXT') return;
           if (res.status === 429) {
             handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
+          } else if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
+            handleTtsUnavailable(msgId, text, token, 'session');
           } else if (res.status === 401 || res.status === 403) {
             handleTtsUnavailable(msgId, text, token, 'auth');
           } else if (res.status === 400) {
@@ -948,10 +974,10 @@ export const AiAssistantDrawer: React.FC = () => {
         return;
       }
 
-      // Unlock <audio> and Web Audio synchronously while still inside the user gesture.
+      // Unlock BOTH <audio> and Web Audio synchronously while still inside the user gesture.
       primeAudioElement();
       const useMobileAudio = isMobileBrowser();
-      const ctx = useMobileAudio ? null : ensureAudioContext();
+      const ctx = ensureAudioContext();
 
       const persistedBlob = await withTimeout(
         readPersistentTtsBlob(cacheKey),
@@ -992,7 +1018,7 @@ export const AiAssistantDrawer: React.FC = () => {
         }
         armTtsTimeout();
 
-        const res = await fetch('./api/ai/tts/stream', {
+        const res = await fetch('/api/ai/tts/stream', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -1026,6 +1052,10 @@ export const AiAssistantDrawer: React.FC = () => {
           }
           if (res.status === 429) {
             handleTtsUnavailable(msgId, trimmed, token, 'quota', errPayload.retryAfter);
+            return;
+          }
+          if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
+            handleTtsUnavailable(msgId, trimmed, token, 'session');
             return;
           }
           if (res.status === 401 || res.status === 403) {
@@ -1253,6 +1283,7 @@ export const AiAssistantDrawer: React.FC = () => {
     setHasPendingAudio(false);
     setVoiceError(null);
     setVoiceErrorNeedsReload(false);
+    ensureAudioContext();
     playbackTokenRef.current += 1;
     const token = playbackTokenRef.current;
     void playAudioUrl(pending.msgId, pending.url, token, pending.blob, pending.text);
@@ -1266,7 +1297,7 @@ export const AiAssistantDrawer: React.FC = () => {
       setSoundEnabled(false);
     } else {
       primeAudioElement();
-      if (!isMobileBrowser()) ensureAudioContext();
+      ensureAudioContext();
       setSoundEnabled(true);
     }
   };
@@ -1762,7 +1793,7 @@ export const AiAssistantDrawer: React.FC = () => {
     setVoiceErrorNeedsReload(false);
     if (soundEnabledRef.current) {
       primeAudioElement();
-      if (!isMobileBrowser()) ensureAudioContext();
+      ensureAudioContext();
     }
 
     const userMsg: ChatMessage = {
@@ -1844,10 +1875,23 @@ export const AiAssistantDrawer: React.FC = () => {
 
     let accumulated = '';
     let streamError: string | null = null;
+    let triedUnary = false;
 
     const tryUnaryFallback = async () => {
+      if (triedUnary) {
+        const localReply = buildLocalLiveReply(trimmed);
+        if (localReply !== buildPublicMobileShopReply(trimmed)) {
+          deliverAssistantReply(
+            `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
+          );
+        } else {
+          upsertReply(formatChatError());
+        }
+        return;
+      }
+      triedUnary = true;
       armChatTimeout(CHAT_IDLE_TIMEOUT_MS);
-      const fallbackRes = await fetch('./api/ai/chat', {
+      const fallbackRes = await fetch('/api/ai/chat', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -1856,22 +1900,53 @@ export const AiAssistantDrawer: React.FC = () => {
       });
       if (controller.signal.aborted) return;
       const fallbackCt = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+      if (
+        fallbackCt.includes('text/html') ||
+        (fallbackRes.redirected && fallbackRes.url.includes('__cookie_check'))
+      ) {
+        setVoiceErrorNeedsReload(true);
+        setVoiceError(
+          isAm
+            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
+            : 'Your session was refreshed. Reload the page once to reconnect.'
+        );
+        upsertReply(formatChatError());
+        return;
+      }
       if (!fallbackCt.includes('application/json')) {
         upsertReply(formatChatError());
         return;
       }
-      const data = (await fallbackRes.json().catch(() => ({}))) as { reply?: string };
+      const data = (await fallbackRes.json().catch(() => ({}))) as {
+        reply?: string;
+        error?: string;
+      };
       if (fallbackRes.ok && data.reply) {
         deliverAssistantReply(data.reply);
       } else if (fallbackRes.status === 429) {
         upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
-      } else {
+      } else if (fallbackRes.status === 403 && data.error === 'FORBIDDEN_ORIGIN') {
+        setVoiceErrorNeedsReload(true);
+        setVoiceError(
+          isAm
+            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
+            : 'Your session was refreshed. Reload the page once to reconnect.'
+        );
         upsertReply(formatChatError());
+      } else {
+        const localReply = buildLocalLiveReply(trimmed);
+        if (localReply !== buildPublicMobileShopReply(trimmed)) {
+          deliverAssistantReply(
+            `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
+          );
+        } else {
+          upsertReply(formatChatError(data.error));
+        }
       }
     };
 
     try {
-      const response = await fetch('./api/ai/chat/stream', {
+      const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -1897,11 +1972,7 @@ export const AiAssistantDrawer: React.FC = () => {
           upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
           return;
         }
-        if (response.status === 404 || response.status === 501 || !response.body) {
-          await tryUnaryFallback();
-          return;
-        }
-        upsertReply(formatChatError());
+        await tryUnaryFallback();
         return;
       }
 
@@ -2005,8 +2076,10 @@ export const AiAssistantDrawer: React.FC = () => {
             ? 'ረዳቱ ምላሽ ለመስጠት ጊዜ ወሰደ። እባክዎ እንደገና ይሞክሩ።'
             : 'The assistant took too long to respond. Please try again.'
         );
+      } else if (streamError === 'AI_QUOTA_EXCEEDED') {
+        upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
       } else {
-        upsertReply(formatChatError(streamError ?? undefined));
+        await tryUnaryFallback();
       }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError' && !didTimeout) return;
@@ -2021,7 +2094,18 @@ export const AiAssistantDrawer: React.FC = () => {
             : 'The assistant took too long to respond. Please try again.'
         );
       } else {
-        upsertReply(formatChatError());
+        try {
+          await tryUnaryFallback();
+        } catch {
+          const localReply = buildLocalLiveReply(trimmed);
+          if (localReply !== buildPublicMobileShopReply(trimmed)) {
+            deliverAssistantReply(
+              `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
+            );
+          } else {
+            upsertReply(formatChatError());
+          }
+        }
       }
     } finally {
       if (chatTimer !== null) {
@@ -2053,7 +2137,7 @@ export const AiAssistantDrawer: React.FC = () => {
     stopSpeaking();
     if (soundEnabledRef.current) {
       primeAudioElement();
-      if (!isMobileBrowser()) ensureAudioContext();
+      ensureAudioContext();
     }
     try {
       const recognition = new Ctor();
@@ -2079,6 +2163,24 @@ export const AiAssistantDrawer: React.FC = () => {
         } else if (code === 'no-speech') {
           setVoiceError(
             isAm ? 'ድምጽ አልተሰማም። እንደገና ይናገሩ።' : 'No speech detected. Please try again.'
+          );
+        } else if (code === 'language-not-supported') {
+          setVoiceError(
+            isAm
+              ? 'የአማርኛ ድምጽ መጻፊያ በዚህ ስልክ ብራውዘር አይደገፍም። እባክዎ ጥያቄዎን በጽሁፍ ይላኩ።'
+              : 'Voice language is not supported on this browser. Please type your question.'
+          );
+        } else if (code === 'audio-capture') {
+          setVoiceError(
+            isAm
+              ? 'ማይክሮፎን አልተገኘም ወይም በሌላ አፕ እየተጠቀመ ነው።'
+              : 'Microphone is unavailable or in use by another app.'
+          );
+        } else if (code === 'network') {
+          setVoiceError(
+            isAm
+              ? 'የድምጽ መጻፊያ ኢንተርኔት ግንኙነት አልተገኘም። እባክዎ በጽሁፍ ይላኩ።'
+              : 'Network error during voice input. Please type your message.'
           );
         }
         setIsListening(false);
@@ -2108,18 +2210,21 @@ export const AiAssistantDrawer: React.FC = () => {
 
   return (
     <>
-      <audio ref={audioRef} playsInline preload="auto" className="hidden" aria-hidden="true" />
+      <audio ref={audioRef} playsInline preload="auto" className="sr-only" aria-hidden="true" />
       {!open && (
         <button
           type="button"
           onClick={() => {
-            if (soundEnabledRef.current) primeAudioElement();
+            if (soundEnabledRef.current) {
+              primeAudioElement();
+              ensureAudioContext();
+            }
             setOpen(true);
           }}
-          className={`fixed z-40 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-700 bg-[#0F172A] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-blue-700 sm:px-4 ${
+          className={`fixed z-40 inline-flex min-h-[46px] touch-manipulation items-center gap-2 rounded-full border border-slate-700 bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-blue-700 sm:min-h-[44px] ${
             isAuthenticated
-              ? 'right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-5 lg:bottom-5'
-              : 'right-4 bottom-4'
+              ? 'right-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:right-5 lg:bottom-5'
+              : 'right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))]'
           }`}
         >
           <MessageCircle className="h-4 w-4 text-blue-300" />
@@ -2132,8 +2237,8 @@ export const AiAssistantDrawer: React.FC = () => {
           aria-label={t.ai.title}
           className={`fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl ${
             isAuthenticated
-              ? 'inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] h-[min(500px,68dvh)] sm:inset-x-auto sm:right-4 sm:w-[360px] lg:bottom-5 lg:h-[520px] lg:max-h-[calc(100dvh-2rem)]'
-              : 'inset-x-3 bottom-3 h-[min(500px,78dvh)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px]'
+              ? 'inset-x-2.5 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] max-h-[calc(100dvh-1.5rem)] h-[min(520px,74dvh)] sm:inset-x-auto sm:right-4 sm:w-[360px] lg:bottom-5 lg:h-[520px] lg:max-h-[calc(100dvh-2rem)]'
+              : 'inset-x-2.5 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] max-h-[calc(100dvh-1.5rem)] h-[min(520px,78dvh)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px]'
           }`}
         >
           {/* Header */}
@@ -2172,7 +2277,7 @@ export const AiAssistantDrawer: React.FC = () => {
                     ? 'የረዳቱን ድምጽ ክፈት'
                     : 'Unmute assistant voice'
                 }
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                className={`inline-flex h-10 w-10 touch-manipulation items-center justify-center rounded-lg transition-colors sm:h-8 sm:w-8 ${
                   soundEnabled
                     ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/40 hover:text-white'
                     : 'text-slate-400 hover:bg-slate-800 hover:text-white'
@@ -2190,7 +2295,7 @@ export const AiAssistantDrawer: React.FC = () => {
                   onClick={handleClearChat}
                   title={t.ai.clear}
                   aria-label={t.ai.clear}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
+                  className="inline-flex h-10 w-10 touch-manipulation items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white sm:h-8 sm:w-8"
                 >
                   <RotateCcw className="h-4 w-4" />
                 </button>
@@ -2199,7 +2304,7 @@ export const AiAssistantDrawer: React.FC = () => {
                 type="button"
                 onClick={handleCloseDrawer}
                 aria-label={isAm ? 'ረዳቱን ዝጋ' : 'Close assistant'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
+                className="inline-flex h-10 w-10 touch-manipulation items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white sm:h-8 sm:w-8"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2215,7 +2320,7 @@ export const AiAssistantDrawer: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void speakText(`welcome-${language}`, t.ai.welcome)}
-                    className="inline-flex min-h-[26px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700"
+                    className="inline-flex min-h-[34px] touch-manipulation items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700 sm:min-h-[26px] sm:gap-1 sm:px-1.5 sm:py-0.5"
                   >
                     {loadingAudioMsgId === `welcome-${language}` ? (
                       <>
@@ -2265,7 +2370,7 @@ export const AiAssistantDrawer: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void speakText(msg.id, msg.text)}
-                          className="inline-flex min-h-[26px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700"
+                          className="inline-flex min-h-[34px] touch-manipulation items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-700 sm:min-h-[26px] sm:gap-1 sm:px-1.5 sm:py-0.5"
                         >
                           {isMsgLoading ? (
                             <>
@@ -2318,9 +2423,9 @@ export const AiAssistantDrawer: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlayPendingAudio}
-                    className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
+                    className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 sm:min-h-0 sm:px-2 sm:py-0.5 sm:text-[10px]"
                   >
-                    <Volume2 className="h-3 w-3" />
+                    <Volume2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     <span>{isAm ? 'አጫውት' : 'Play'}</span>
                   </button>
                 )}
@@ -2328,7 +2433,7 @@ export const AiAssistantDrawer: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => window.location.reload()}
-                    className="rounded bg-amber-200/80 px-2 py-0.5 text-[10px] font-semibold text-amber-950 hover:bg-amber-300"
+                    className="min-h-[32px] touch-manipulation rounded bg-amber-200/80 px-3 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-300 sm:min-h-0 sm:px-2 sm:py-0.5 sm:text-[10px]"
                   >
                     {isAm ? 'አድስ' : 'Reload'}
                   </button>
@@ -2342,9 +2447,9 @@ export const AiAssistantDrawer: React.FC = () => {
                     setVoiceErrorNeedsReload(false);
                   }}
                   aria-label={isAm ? 'ዝጋ' : 'Dismiss'}
-                  className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
+                  className="inline-flex h-8 w-8 touch-manipulation items-center justify-center rounded text-amber-700 hover:bg-amber-100 sm:h-auto sm:w-auto sm:p-0.5"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                 </button>
               </div>
             </div>
@@ -2393,7 +2498,7 @@ export const AiAssistantDrawer: React.FC = () => {
                   ? 'በድምጽ ይጠይቁ'
                   : 'Start voice input'
               }
-              className={`inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
+              className={`inline-flex h-[44px] w-[44px] shrink-0 touch-manipulation items-center justify-center rounded-lg border transition-colors disabled:opacity-50 sm:h-[42px] sm:w-[42px] ${
                 isListening
                   ? 'animate-pulse border-red-300 bg-red-600 text-white'
                   : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700'
@@ -2413,15 +2518,15 @@ export const AiAssistantDrawer: React.FC = () => {
                   : t.ai.placeholder
               }
               disabled={isLoading}
-              className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-[16px] text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none sm:min-h-[42px] sm:text-xs"
             />
             <button
               type="submit"
               disabled={isLoading || !input.trim()}
               aria-label={t.ai.send}
-              className="inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+              className="inline-flex min-h-[44px] shrink-0 touch-manipulation items-center gap-1 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 sm:min-h-[42px] sm:px-3"
             >
-              <Send className="h-3.5 w-3.5" />
+              <Send className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">{t.ai.send}</span>
             </button>
           </form>

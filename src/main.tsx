@@ -8,7 +8,12 @@ function renderBootFallback(message: string) {
   if (!rootEl) return;
   const stillShowingSplash = Boolean(document.getElementById('ab-boot-splash'));
   if (rootEl.childElementCount > 0 && !stillShowingSplash) return;
-  const safeMessage = message.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const safeMessage = message
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
   rootEl.innerHTML = `
     <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0A162E;font-family:'Public Sans','Noto Sans Ethiopic',system-ui,sans-serif;color:#F8FAFC;">
       <div style="max-width:360px;width:100%;background:#0F172A;border:1px solid #1E293B;border-radius:16px;padding:24px;text-align:center;">
@@ -78,8 +83,8 @@ if ('serviceWorker' in navigator) {
           return true;
         }
       })();
-      const swUrl = isDev ? '/dev-sw.js?dev-sw' : './sw.js';
-      const swScope = isDev ? '/' : './';
+      const swUrl = isDev ? '/dev-sw.js?dev-sw' : '/sw.js';
+      const swScope = '/';
 
       // Purge any legacy precached index.html so auth-gated proxies never stall on a stale HTML shell.
       if ('caches' in window) {

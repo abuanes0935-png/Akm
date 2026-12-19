@@ -1,12 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Minus, Plus, Search, ShoppingCart, Smartphone, Trash2 } from 'lucide-react';
+import { CheckCircle2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getDeviceConditionLabel, getPaymentMethodLabel, translations } from '../i18n/translations';
-import type { ImeiUnit, PaymentMethod, Product, SaleItem } from '../types/shop';
+import { formatReadableError } from '../lib/firebase/errors';
+import type { ImeiUnit, PaymentMethod, Product, Sale, SaleItem } from '../types/shop';
 import { formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ProductImage } from '../components/ui/ProductImage';
 import { Modal } from '../components/ui/Modal';
+import { ReceiptModal } from '../components/ui/ReceiptModal';
 
 export const PosSalesPage: React.FC = () => {
   const {
@@ -34,6 +36,8 @@ export const PosSalesPage: React.FC = () => {
   const [paidAmount, setPaidAmount] = useState<string>('');
   const [imeiPickerProduct, setImeiPickerProduct] = useState<Product | null>(null);
   const [saleNotice, setSaleNotice] = useState<string | null>(null);
+  const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [saleError, setSaleError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const cartRef = useRef<HTMLDivElement | null>(null);
@@ -109,20 +113,18 @@ export const PosSalesPage: React.FC = () => {
   };
 
   const handlePickImei = (product: Product, unit: ImeiUnit) => {
-    setCart((prev) => [
-      ...prev,
-      {
-        productId: product.id,
-        productName: product.name,
-        trackingType: 'imei',
-        quantity: 1,
-        unitPrice: product.sellingPrice,
-        costPrice: unit.costPrice,
-        imeiUnitId: unit.id,
-        imei1: unit.imei1,
-        imei2: unit.imei2,
-      },
-    ]);
+    const lineItem: SaleItem = {
+      productId: product.id,
+      productName: product.name,
+      trackingType: 'imei',
+      quantity: 1,
+      unitPrice: product.sellingPrice,
+      costPrice: unit.costPrice,
+      imeiUnitId: unit.id,
+      imei1: unit.imei1,
+      ...(unit.imei2 ? { imei2: unit.imei2 } : {}),
+    };
+    setCart((prev) => [...prev, lineItem]);
     setImeiPickerProduct(null);
   };
 
@@ -169,8 +171,12 @@ export const PosSalesPage: React.FC = () => {
       setPaidAmount('');
       setCustomerId('');
       setSaleNotice(`${res.sale?.invoiceNumber}: ${pt.saleCompleted}`);
+      if (res.sale) {
+        setLastSale(res.sale);
+        setReceiptSale(res.sale);
+      }
     } catch (err) {
-      setSaleError(err instanceof Error ? err.message : (isAm ? 'ሽያጩን ማጠናቀቅ አልተቻለም።' : 'Could not complete sale.'));
+      setSaleError(formatReadableError(err, language));
     } finally {
       setIsSubmitting(false);
     }
@@ -185,14 +191,26 @@ export const PosSalesPage: React.FC = () => {
       />
 
       {saleNotice && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-          <span>{saleNotice}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+            <span>{saleNotice}</span>
+          </div>
+          {lastSale && (
+            <button
+              type="button"
+              onClick={() => setReceiptSale(lastSale)}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-medium text-white hover:bg-emerald-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {isAm ? 'ደረሰኝ እይ' : 'View Receipt'}
+            </button>
+          )}
         </div>
       )}
 
       {cart.length > 0 && (
-        <div className="sticky top-[4.25rem] z-20 flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-[#0F172A] px-3.5 py-2.5 text-white shadow-md lg:hidden">
+        <div className="sticky top-[7.75rem] z-10 flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-[#0F172A] px-3.5 py-2.5 text-white shadow-md lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
             <ShoppingCart className="h-4 w-4 shrink-0 text-blue-400" />
             <div className="min-w-0">
@@ -502,6 +520,11 @@ export const PosSalesPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <ReceiptModal
+        receipt={receiptSale ? { kind: 'sale', sale: receiptSale } : null}
+        onClose={() => setReceiptSale(null)}
+      />
     </div>
   );
 };

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import type { Supplier } from '../types/shop';
 import { formatETB } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
@@ -17,6 +18,9 @@ export const SuppliersPage: React.FC = () => {
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [deletingSupplier, setDeletingSupplier] = useState<Supplier | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: '',
     contactPerson: '',
@@ -28,6 +32,7 @@ export const SuppliersPage: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingSupplier(null);
+    setFormError(null);
     setForm({
       name: '',
       contactPerson: '',
@@ -41,6 +46,7 @@ export const SuppliersPage: React.FC = () => {
 
   const openEditModal = (sup: Supplier) => {
     setEditingSupplier(sup);
+    setFormError(null);
     setForm({
       name: sup.name,
       contactPerson: sup.contactPerson === '-' ? '' : sup.contactPerson,
@@ -54,37 +60,49 @@ export const SuppliersPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return;
+    if (!form.name.trim() || isSubmitting) return;
+    setFormError(null);
+    setIsSubmitting(true);
     const payload = {
       name: form.name.trim(),
       contactPerson: form.contactPerson.trim() || '-',
       phone: form.phone.trim() || '-',
       email: form.email.trim() || '-',
       city: form.city.trim() || '-',
-      balancePayable: Number(form.balancePayable) || 0,
+      balancePayable: Math.max(0, Number(form.balancePayable) || 0),
     };
-    if (editingSupplier) {
-      await updateSupplier(editingSupplier.id, payload);
-    } else {
-      await addSupplier(payload);
+    try {
+      if (editingSupplier) {
+        await updateSupplier(editingSupplier.id, payload);
+      } else {
+        await addSupplier(payload);
+      }
+      setEditingSupplier(null);
+      setForm({
+        name: '',
+        contactPerson: '',
+        phone: '',
+        email: '',
+        city: defaultCity,
+        balancePayable: '0',
+      });
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
     }
-    setEditingSupplier(null);
-    setForm({
-      name: '',
-      contactPerson: '',
-      phone: '',
-      email: '',
-      city: defaultCity,
-      balancePayable: '0',
-    });
-    setModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
     if (!deletingSupplier) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteSupplier(deletingSupplier.id);
+      setDeletingSupplier(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingSupplier(null);
     } finally {
       setIsDeleting(false);
@@ -112,6 +130,16 @@ export const SuppliersPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       {suppliers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
@@ -230,6 +258,15 @@ export const SuppliersPage: React.FC = () => {
         }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'የድርጅት ስም' : 'Company Name'}</label>
@@ -304,9 +341,10 @@ export const SuppliersPage: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

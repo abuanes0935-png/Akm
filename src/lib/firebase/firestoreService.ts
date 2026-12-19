@@ -66,6 +66,22 @@ const toIso = (val: unknown): string => {
   return new Date().toISOString();
 };
 
+const roundMoney = (val: number): number => {
+  const safe = Number(val);
+  if (!Number.isFinite(safe)) return 0;
+  return Math.round(safe * 100) / 100;
+};
+
+const stripUndefined = <T extends Record<string, unknown>>(obj: T): Partial<T> => {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      clean[k] = v;
+    }
+  }
+  return clean as Partial<T>;
+};
+
 export interface LoadedShopWorkspace {
   branches: Branch[];
   categories: Category[];
@@ -541,26 +557,88 @@ export async function createImeiUnitAtomic(
     condition: ImeiUnit['condition'];
     costPrice: number;
     notes?: string;
-  },
-  enforceUniqueImei: boolean
+  }
 ): Promise<ImeiUnit> {
+  const imei1 = input.imei1.trim().replace(/\D/g, '');
+  const imei2 = input.imei2?.trim().replace(/\D/g, '') || '';
+  if (!/^[0-9]{15}$/.test(imei1) || (imei2 && !/^[0-9]{15}$/.test(imei2))) {
+    throw new Error('INVALID_IMEI_FORMAT');
+  }
+  if (imei2 && imei1 === imei2) {
+    throw new Error('DUPLICATE_IMEI');
+  }
+
+  // Also check legacy imei_units documents that may predate imei_locks
+  const candidateImeis = imei2 ? [imei1, imei2] : [imei1];
+  try {
+    const legacyChecks = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'imei_units'),
+          where('ownerId', '==', uid),
+          where('imei1', 'in', candidateImeis),
+          limit(1)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'imei_units'),
+          where('ownerId', '==', uid),
+          where('imei2', 'in', candidateImeis),
+          limit(1)
+        )
+      ),
+    ]);
+    if (legacyChecks.some((snap) => !snap.empty)) {
+      throw new Error('DUPLICATE_IMEI');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_IMEI') {
+      throw error;
+    }
+    const errCode = (error as { code?: string } | null)?.code ?? '';
+    const errMsg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (errCode === 'failed-precondition' || errMsg.includes('index')) {
+      try {
+        const allUnitsSnap = await getDocs(
+          query(collection(db, 'imei_units'), where('ownerId', '==', uid), limit(500))
+        );
+        const hasDuplicate = allUnitsSnap.docs.some((d) => {
+          const data = d.data() as { imei1?: string; imei2?: string };
+          return (
+            (data.imei1 && candidateImeis.includes(String(data.imei1).replace(/\D/g, ''))) ||
+            (data.imei2 && candidateImeis.includes(String(data.imei2).replace(/\D/g, '')))
+          );
+        });
+        if (hasDuplicate) {
+          throw new Error('DUPLICATE_IMEI');
+        }
+      } catch (fallbackErr) {
+        if (fallbackErr instanceof Error && fallbackErr.message === 'DUPLICATE_IMEI') {
+          throw fallbackErr;
+        }
+        handleFirestoreError(fallbackErr, OperationType.LIST, 'imei_units');
+      }
+    } else {
+      handleFirestoreError(error, OperationType.LIST, 'imei_units');
+    }
+  }
+
   const unitId = sanitizeId('imei');
-  const lock1Ref = doc(db, 'imei_locks', `${uid}_${input.imei1}`);
-  const lock2Ref = input.imei2 ? doc(db, 'imei_locks', `${uid}_${input.imei2}`) : null;
+  const lock1Ref = doc(db, 'imei_locks', `${uid}_${imei1}`);
+  const lock2Ref = imei2 ? doc(db, 'imei_locks', `${uid}_${imei2}`) : null;
   const unitRef = doc(db, 'imei_units', unitId);
 
   try {
     await runTransaction(db, async (tx) => {
-      if (enforceUniqueImei) {
-        const snap1 = await tx.get(lock1Ref);
-        if (snap1.exists()) {
+      const snap1 = await tx.get(lock1Ref);
+      if (snap1.exists()) {
+        throw new Error('DUPLICATE_IMEI');
+      }
+      if (lock2Ref) {
+        const snap2 = await tx.get(lock2Ref);
+        if (snap2.exists()) {
           throw new Error('DUPLICATE_IMEI');
-        }
-        if (lock2Ref) {
-          const snap2 = await tx.get(lock2Ref);
-          if (snap2.exists()) {
-            throw new Error('DUPLICATE_IMEI');
-          }
         }
       }
 
@@ -568,26 +646,26 @@ export async function createImeiUnitAtomic(
         ownerId: uid,
         productId: input.productId,
         branchId: input.branchId,
-        imei1: input.imei1,
+        imei1,
         condition: input.condition,
         status: 'in_stock',
-        costPrice: Math.max(0, Number(input.costPrice) || 0),
+        costPrice: Math.max(0, roundMoney(input.costPrice)),
         addedAt: serverTimestamp(),
       };
-      if (input.imei2) unitPayload.imei2 = input.imei2;
+      if (imei2) unitPayload.imei2 = imei2;
       if (input.notes?.trim()) unitPayload.notes = clampStr(input.notes, 300);
 
       tx.set(unitRef, unitPayload);
       tx.set(lock1Ref, {
         ownerId: uid,
-        imei: input.imei1,
+        imei: imei1,
         unitId,
         createdAt: serverTimestamp(),
       });
-      if (lock2Ref && input.imei2) {
+      if (lock2Ref && imei2) {
         tx.set(lock2Ref, {
           ownerId: uid,
-          imei: input.imei2,
+          imei: imei2,
           unitId,
           createdAt: serverTimestamp(),
         });
@@ -598,12 +676,12 @@ export async function createImeiUnitAtomic(
       id: unitId,
       productId: input.productId,
       branchId: input.branchId,
-      imei1: input.imei1,
-      imei2: input.imei2,
+      imei1,
+      imei2: imei2 || undefined,
       condition: input.condition,
       status: 'in_stock',
-      costPrice: Math.max(0, Number(input.costPrice) || 0),
-      notes: input.notes,
+      costPrice: Math.max(0, roundMoney(input.costPrice)),
+      notes: input.notes?.trim() || undefined,
       addedAt: new Date().toISOString(),
       isDemoRecord: false,
     };
@@ -679,7 +757,15 @@ export async function createPurchaseAtomic(
         }
       }
 
-      const safeTotalCost = Math.max(0, Number(po.totalCost) || 0);
+      const safeTotalCost = Math.max(0, roundMoney(po.totalCost));
+      const cleanItems = po.items.map((item) =>
+        stripUndefined({
+          productId: item.productId,
+          productName: clampStr(item.productName, 160),
+          quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
+          unitCost: Math.max(0, roundMoney(item.unitCost)),
+        })
+      );
 
       // Write phase
       for (const [productId, next] of productUpdates.entries()) {
@@ -689,7 +775,7 @@ export async function createPurchaseAtomic(
       if (po.paymentStatus === 'unpaid' && supplierSnap?.exists() && safeTotalCost > 0) {
         const currentPayable = (supplierSnap.data() as Supplier).balancePayable || 0;
         tx.update(supplierRef, {
-          balancePayable: currentPayable + safeTotalCost,
+          balancePayable: roundMoney(currentPayable + safeTotalCost),
         });
       }
 
@@ -699,13 +785,13 @@ export async function createPurchaseAtomic(
         reference: clampStr(po.reference, 64),
         supplierId: po.supplierId,
         date: po.date,
-        items: po.items,
+        items: cleanItems,
         totalCost: safeTotalCost,
         paymentStatus: po.paymentStatus,
         createdAt: serverTimestamp(),
       });
     });
-    return { ...po, id, isDemoRecord: false };
+    return { ...po, id, totalCost: Math.max(0, roundMoney(po.totalCost)), isDemoRecord: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `purchases/${id}`);
   }
@@ -792,12 +878,36 @@ export async function createSaleAtomic(
         });
       }
 
-      if (sale.debtAmount > 0 && sale.customerId && customerSnap?.exists()) {
+      if (sale.debtAmount > 0 && sale.customerId) {
+        if (!customerSnap?.exists()) {
+          throw new Error('CUSTOMER_NOT_FOUND');
+        }
         const currentDebt = (customerSnap.data() as Customer).outstandingDebt || 0;
         tx.update(doc(db, 'customers', sale.customerId), {
-          outstandingDebt: currentDebt + sale.debtAmount,
+          outstandingDebt: Math.max(0, roundMoney(currentDebt + sale.debtAmount)),
         });
       }
+
+      // Firestore rejects undefined values inside array element objects (e.g. Single-SIM imei2)
+      const cleanItems = sale.items.map((item) =>
+        stripUndefined({
+          productId: item.productId,
+          productName: clampStr(item.productName, 160),
+          trackingType: item.trackingType,
+          quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
+          unitPrice: Math.max(0, roundMoney(item.unitPrice)),
+          costPrice: Math.max(0, roundMoney(item.costPrice)),
+          imeiUnitId: item.imeiUnitId || undefined,
+          imei1: item.imei1 || undefined,
+          imei2: item.imei2 || undefined,
+        })
+      );
+
+      const safeSubtotal = Math.max(0, roundMoney(sale.subtotal));
+      const safeDiscount = Math.min(safeSubtotal, Math.max(0, roundMoney(sale.discount)));
+      const safeTotal = Math.max(0, roundMoney(safeSubtotal - safeDiscount));
+      const safePaid = Math.min(safeTotal, Math.max(0, roundMoney(sale.paidAmount)));
+      const safeDebt = Math.max(0, roundMoney(safeTotal - safePaid));
 
       const salePayload: Record<string, unknown> = {
         ownerId: uid,
@@ -805,12 +915,12 @@ export async function createSaleAtomic(
         invoiceNumber: clampStr(sale.invoiceNumber, 64),
         customerName: clampStr(sale.customerName, 140),
         date: sale.date,
-        items: sale.items,
-        subtotal: Math.max(0, sale.subtotal),
-        discount: Math.max(0, sale.discount),
-        total: Math.max(0, sale.total),
-        paidAmount: Math.max(0, sale.paidAmount),
-        debtAmount: Math.max(0, sale.debtAmount),
+        items: cleanItems,
+        subtotal: safeSubtotal,
+        discount: safeDiscount,
+        total: safeTotal,
+        paidAmount: safePaid,
+        debtAmount: safeDebt,
         paymentMethod: sale.paymentMethod,
         cashierName: clampStr(sale.cashierName, 100),
         createdAt: serverTimestamp(),
@@ -820,7 +930,22 @@ export async function createSaleAtomic(
       tx.set(doc(db, 'sales', saleId), salePayload);
     });
 
-    return { ...sale, id: saleId, isDemoRecord: false };
+    const finalSubtotal = Math.max(0, roundMoney(sale.subtotal));
+    const finalDiscount = Math.min(finalSubtotal, Math.max(0, roundMoney(sale.discount)));
+    const finalTotal = Math.max(0, roundMoney(finalSubtotal - finalDiscount));
+    const finalPaid = Math.min(finalTotal, Math.max(0, roundMoney(sale.paidAmount)));
+    const finalDebt = Math.max(0, roundMoney(finalTotal - finalPaid));
+
+    return {
+      ...sale,
+      id: saleId,
+      subtotal: finalSubtotal,
+      discount: finalDiscount,
+      total: finalTotal,
+      paidAmount: finalPaid,
+      debtAmount: finalDebt,
+      isDemoRecord: false,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `sales/${saleId}`);
   }
@@ -831,28 +956,35 @@ export async function createCreditPaymentAtomic(
   payment: Omit<CreditPayment, 'id' | 'isDemoRecord'>
 ): Promise<CreditPayment> {
   const id = sanitizeId('cp');
+  const safeAmount = roundMoney(payment.amount);
+  if (safeAmount <= 0) {
+    throw new Error('Payment amount must be greater than zero.');
+  }
   try {
+    let appliedAmount = safeAmount;
     await runTransaction(db, async (tx) => {
       const custRef = doc(db, 'customers', payment.customerId);
       const custSnap = await tx.get(custRef);
-      if (custSnap.exists()) {
-        const currentDebt = (custSnap.data() as Customer).outstandingDebt || 0;
-        tx.update(custRef, {
-          outstandingDebt: Math.max(0, currentDebt - payment.amount),
-        });
+      if (!custSnap.exists()) {
+        throw new Error('CUSTOMER_NOT_FOUND');
       }
+      const currentDebt = Math.max(0, roundMoney((custSnap.data() as Customer).outstandingDebt || 0));
+      appliedAmount = currentDebt > 0 ? Math.min(currentDebt, safeAmount) : safeAmount;
+      tx.update(custRef, {
+        outstandingDebt: Math.max(0, roundMoney(currentDebt - appliedAmount)),
+      });
       tx.set(doc(db, 'credit_payments', id), {
         ownerId: uid,
         branchId: payment.branchId,
         customerId: payment.customerId,
-        amount: payment.amount,
+        amount: appliedAmount,
         method: payment.method,
         date: payment.date,
         note: clampStr(payment.note, 240),
         createdAt: serverTimestamp(),
       });
     });
-    return { ...payment, id, isDemoRecord: false };
+    return { ...payment, id, amount: appliedAmount, isDemoRecord: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `credit_payments/${id}`);
   }
@@ -913,20 +1045,21 @@ export async function createExpenseDoc(
   exp: Omit<Expense, 'id' | 'isDemoRecord'>
 ): Promise<Expense> {
   const id = sanitizeId('exp');
+  const safeAmount = Math.max(0.01, roundMoney(exp.amount));
   try {
     const payload: Record<string, unknown> = {
       ownerId: uid,
       branchId: exp.branchId,
       title: clampStr(exp.title, 140),
       category: exp.category,
-      amount: Math.max(1, Number(exp.amount) || 1),
+      amount: safeAmount,
       date: exp.date,
       paidBy: clampStr(exp.paidBy, 100),
       createdAt: serverTimestamp(),
     };
     if (exp.note?.trim()) payload.note = clampStr(exp.note, 240);
     await setDoc(doc(db, 'expenses', id), payload);
-    return { ...exp, id, isDemoRecord: false };
+    return { ...exp, id, amount: safeAmount, isDemoRecord: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `expenses/${id}`);
   }
@@ -1058,7 +1191,7 @@ export async function saveShopSettingsDoc(uid: string, settings: ShopSettings): 
       currency: 'ETB',
       defaultTaxRate: Math.max(0, Number(settings.defaultTaxRate) || 0),
       allowNegativeAccessoryStock: Boolean(settings.allowNegativeAccessoryStock),
-      enforceUniqueImei: Boolean(settings.enforceUniqueImei),
+      enforceUniqueImei: true,
       activeBranchId: settings.activeBranchId || 'all',
       updatedAt: serverTimestamp(),
     });
@@ -1172,12 +1305,18 @@ export async function deleteImeiUnitAtomic(uid: string, unit: ImeiUnit): Promise
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'imei_units', unit.id));
-    if (unit.imei1) {
-      batch.delete(doc(db, 'imei_locks', `${uid}_${unit.imei1}`));
-    }
-    if (unit.imei2) {
-      batch.delete(doc(db, 'imei_locks', `${uid}_${unit.imei2}`));
-    }
+    const lockCandidates = [unit.imei1, unit.imei2]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.replace(/\D/g, ''));
+    const uniqueLocks = Array.from(new Set(lockCandidates));
+    const lockSnaps = await Promise.all(
+      uniqueLocks.map((imei) => getDoc(doc(db, 'imei_locks', `${uid}_${imei}`)))
+    );
+    lockSnaps.forEach((snap) => {
+      if (snap.exists()) {
+        batch.delete(snap.ref);
+      }
+    });
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `imei_units/${unit.id}`);
@@ -1253,7 +1392,7 @@ export async function updateExpenseDoc(
       branchId: updates.branchId,
       title: clampStr(updates.title, 140),
       category: updates.category,
-      amount: Math.max(1, Number(updates.amount) || 1),
+      amount: Math.max(0.01, roundMoney(updates.amount)),
       date: updates.date,
       paidBy: clampStr(updates.paidBy, 100),
       note: clampStr(updates.note, 240),

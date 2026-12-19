@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getExpenseCategoryLabel, translations } from '../i18n/translations';
 import type { Expense, ExpenseCategory } from '../types/shop';
 import { formatDateShort, formatETB } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { MetricCard } from '../components/ui/MetricCard';
 import { Modal } from '../components/ui/Modal';
@@ -27,6 +28,9 @@ export const ExpensesPage: React.FC = () => {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [deletingExpense, setDeletingExpense] = useState<Expense | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const defaultBranchId =
     activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
@@ -57,6 +61,7 @@ export const ExpensesPage: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingExpense(null);
+    setFormError(null);
     setForm({
       branchId: defaultBranchId,
       title: '',
@@ -70,6 +75,7 @@ export const ExpensesPage: React.FC = () => {
 
   const openEditModal = (exp: Expense) => {
     setEditingExpense(exp);
+    setFormError(null);
     setForm({
       branchId: exp.branchId,
       title: exp.title,
@@ -83,9 +89,14 @@ export const ExpensesPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title.trim()) return;
+    if (isSubmitting || !form.title.trim()) return;
     const parsedAmount = Number(form.amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setFormError(
+        isAm ? 'እባክዎ ትክክለኛ የወጪ መጠን (ከ 0 በላይ) ያስገቡ።' : 'Please enter a valid amount greater than 0.'
+      );
+      return;
+    }
     const payload = {
       branchId: form.branchId || defaultBranchId || 'branch-main',
       title: form.title.trim(),
@@ -95,21 +106,33 @@ export const ExpensesPage: React.FC = () => {
       paidBy: form.paidBy,
       note: form.note.trim() || undefined,
     };
-    if (editingExpense) {
-      await updateExpense(editingExpense.id, payload);
-    } else {
-      await addExpense(payload);
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      if (editingExpense) {
+        await updateExpense(editingExpense.id, payload);
+      } else {
+        await addExpense(payload);
+      }
+      setEditingExpense(null);
+      setForm((prev) => ({ ...prev, title: '', amount: '', note: '' }));
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
     }
-    setEditingExpense(null);
-    setForm((prev) => ({ ...prev, title: '', amount: '', note: '' }));
-    setModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
     if (!deletingExpense) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteExpense(deletingExpense.id);
+      setDeletingExpense(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingExpense(null);
     } finally {
       setIsDeleting(false);
@@ -137,6 +160,13 @@ export const ExpensesPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <MetricCard
@@ -259,8 +289,10 @@ export const ExpensesPage: React.FC = () => {
       <Modal
         open={modalOpen}
         onClose={() => {
+          if (isSubmitting) return;
           setModalOpen(false);
           setEditingExpense(null);
+          setFormError(null);
         }}
         title={
           editingExpense
@@ -269,6 +301,12 @@ export const ExpensesPage: React.FC = () => {
         }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
               {isAm ? 'የወጪ ርዕስ' : 'Expense Title'}
@@ -349,19 +387,22 @@ export const ExpensesPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => {
                 setModalOpen(false);
                 setEditingExpense(null);
+                setFormError(null);
               }}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-60"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

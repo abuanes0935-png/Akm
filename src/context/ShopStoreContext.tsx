@@ -132,6 +132,8 @@ interface ShopStoreValue {
   setLanguage: (lang: Language) => void;
   currentPage: PageId;
   setCurrentPage: (page: PageId) => void;
+  canGoBack: boolean;
+  goBack: () => void;
   isAuthenticated: boolean;
   activeUser: AppUser;
   loginWithGoogleAccount: () => Promise<{ ok: boolean; error?: string }>;
@@ -195,7 +197,7 @@ interface ShopStoreValue {
   sales: Sale[];
   completeSale: (input: CreateSaleInput) => Promise<{ ok: boolean; error?: string; sale?: Sale }>;
   creditPayments: CreditPayment[];
-  recordCreditPayment: (input: Omit<CreditPayment, 'id' | 'isDemoRecord' | 'date'>) => Promise<void>;
+  recordCreditPayment: (input: Omit<CreditPayment, 'id' | 'isDemoRecord' | 'date'>) => Promise<CreditPayment>;
   warranties: WarrantyClaim[];
   addWarrantyClaim: (
     claim: Omit<WarrantyClaim, 'id' | 'claimNumber' | 'createdAt' | 'isDemoRecord'>
@@ -292,7 +294,40 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       document.documentElement.lang = language;
     }
   }, [language]);
-  const [currentPage, setCurrentPage] = useState<PageId>('login');
+  const [currentPage, setCurrentPageState] = useState<PageId>('login');
+  const [pageHistory, setPageHistory] = useState<PageId[]>([]);
+
+  const setCurrentPage = (nextPage: PageId) => {
+    setCurrentPageState((prev) => {
+      if (prev === nextPage) return prev;
+      if (nextPage === 'login') {
+        setPageHistory([]);
+        return nextPage;
+      }
+      if (prev !== 'login') {
+        setPageHistory((hist) => [...hist.slice(-19), prev]);
+      }
+      return nextPage;
+    });
+  };
+
+  const goBack = () => {
+    setPageHistory((hist) => {
+      if (hist.length === 0) {
+        setCurrentPageState('dashboard');
+        return [];
+      }
+      const next = hist[hist.length - 1];
+      setCurrentPageState(next);
+      return hist.slice(0, -1);
+    });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  };
+
+  const canGoBack = pageHistory.length > 0 || (currentPage !== 'dashboard' && currentPage !== 'login');
+
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [activeUserId, setActiveUserId] = useState<string>(DEMO_USERS[0].id);
   const [globalSearch, setGlobalSearch] = useState<string>('');
@@ -425,7 +460,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (user) {
             setPersistenceMode('firebase');
             setIsAuthenticated(true);
-            setCurrentPage((prev) => (prev === 'login' ? 'dashboard' : prev));
+            setCurrentPageState((prev) => (prev === 'login' ? 'dashboard' : prev));
             await loadCloudWorkspace(user);
           } else {
             clearWorkspaceToken();
@@ -494,7 +529,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setSettings((prev) => ({ ...prev, activeBranchId: branchId }));
     }
     setIsAuthenticated(true);
-    setCurrentPage('dashboard');
+    setPageHistory([]);
+    setCurrentPageState('dashboard');
   };
 
   const logout = async () => {
@@ -505,7 +541,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setWorkspaceOwnerId(null);
     setJoinedMemberProfile(null);
     setIsAuthenticated(false);
-    setCurrentPage('login');
+    setPageHistory([]);
+    setCurrentPageState('login');
   };
 
   const setupStarterCatalog = async () => {
@@ -542,7 +579,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const isDuplicateImei = (imei: string): boolean => {
-    const trimmed = imei.trim();
+    const trimmed = imei.trim().replace(/\D/g, '');
     if (!trimmed) return false;
     return imeiUnits.some((u) => u.imei1 === trimmed || u.imei2 === trimmed);
   };
@@ -550,8 +587,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const registerImeiUnit = async (
     input: RegisterImeiInput
   ): Promise<{ ok: boolean; error?: string; unit?: ImeiUnit }> => {
-    const imei1 = input.imei1.trim();
-    const imei2 = input.imei2?.trim() || undefined;
+    const imei1 = input.imei1.trim().replace(/\D/g, '');
+    const imei2 = input.imei2?.trim().replace(/\D/g, '') || undefined;
 
     if (!isValidImei(imei1)) {
       return { ok: false, error: 'invalidFormatError' };
@@ -562,22 +599,22 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (imei2 && imei1 === imei2) {
       return { ok: false, error: 'sameSimError' };
     }
-    if (settings.enforceUniqueImei && (isDuplicateImei(imei1) || (imei2 && isDuplicateImei(imei2)))) {
+    // Always enforce unique IMEI across all branches and statuses
+    if (isDuplicateImei(imei1) || (imei2 && isDuplicateImei(imei2))) {
       return { ok: false, error: 'duplicateError' };
     }
 
     if (persistenceMode === 'firebase' && effectiveOwnerId) {
       try {
-        const created = await createImeiUnitAtomic(
-          effectiveOwnerId,
-          { ...input, imei1, imei2 },
-          settings.enforceUniqueImei
-        );
+        const created = await createImeiUnitAtomic(effectiveOwnerId, { ...input, imei1, imei2 });
         setImeiUnits((prev) => [created, ...prev]);
         return { ok: true, unit: created };
       } catch (error) {
         if (error instanceof Error && error.message === 'DUPLICATE_IMEI') {
           return { ok: false, error: 'duplicateError' };
+        }
+        if (error instanceof Error && error.message === 'INVALID_IMEI_FORMAT') {
+          return { ok: false, error: 'invalidFormatError' };
         }
         throw error;
       }
@@ -640,9 +677,20 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     );
   };
 
+  const isOwnerSession = () =>
+    persistenceMode !== 'firebase' ||
+    activeUser.role === 'owner' ||
+    firebaseUser?.email?.toLowerCase() === 'safarimobigo5@gmail.com';
+
   const deleteImeiUnit = async (id: string) => {
     const unit = imeiUnits.find((u) => u.id === id);
     if (!unit) return;
+    if (unit.status === 'sold' && firebaseUser?.email?.toLowerCase() !== 'safarimobigo5@gmail.com') {
+      throw new Error('CANNOT_DELETE_SOLD_IMEI');
+    }
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && effectiveOwnerId) {
       await deleteImeiUnitAtomic(effectiveOwnerId, unit);
     }
@@ -791,6 +839,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteProduct = async (id: string) => {
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteProductDoc(id);
     }
@@ -816,6 +867,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteCategory = async (id: string) => {
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteCategoryDoc(id);
     }
@@ -841,6 +895,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteBrand = async (id: string) => {
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteBrandDoc(id);
     }
@@ -866,6 +923,13 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteSupplier = async (id: string) => {
+    const supplier = suppliers.find((s) => s.id === id);
+    if (supplier && supplier.balancePayable > 0 && firebaseUser?.email?.toLowerCase() !== 'safarimobigo5@gmail.com') {
+      throw new Error('CANNOT_DELETE_SUPPLIER_WITH_DEBT');
+    }
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteSupplierDoc(id);
     }
@@ -954,6 +1018,13 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteCustomer = async (id: string) => {
+    const customer = customers.find((c) => c.id === id);
+    if (customer && customer.outstandingDebt > 0 && firebaseUser?.email?.toLowerCase() !== 'safarimobigo5@gmail.com') {
+      throw new Error('CANNOT_DELETE_CUSTOMER_WITH_DEBT');
+    }
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteCustomerDoc(id);
     }
@@ -967,11 +1038,12 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { ok: false, error: language === 'am' ? 'የሽያጭ ቅርጫቱ ባዶ ነው።' : 'Cart is empty.' };
     }
 
-    const subtotal = input.items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-    const discount = Math.min(subtotal, Math.max(0, Number(input.discount) || 0));
-    const total = Math.max(0, subtotal - discount);
-    const paidAmount = Math.min(total, Math.max(0, Number(input.paidAmount) || 0));
-    const debtAmount = Math.max(0, total - paidAmount);
+    const round2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+    const subtotal = round2(input.items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0));
+    const discount = round2(Math.min(subtotal, Math.max(0, Number(input.discount) || 0)));
+    const total = round2(Math.max(0, subtotal - discount));
+    const paidAmount = round2(Math.min(total, Math.max(0, Number(input.paidAmount) || 0)));
+    const debtAmount = round2(Math.max(0, total - paidAmount));
 
     if (debtAmount > 0 && !input.customerId) {
       return {
@@ -984,7 +1056,13 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     const customer = customers.find((c) => c.id === input.customerId);
-    const invoiceNumber = `INV-2026-${String(893 + sales.length).padStart(4, '0')}`;
+    const currentYear = new Date().getFullYear();
+    const maxSeq = sales.reduce((max, s) => {
+      const m = s.invoiceNumber.match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 0;
+      return num > max ? num : max;
+    }, 892);
+    const invoiceNumber = `INV-${currentYear}-${String(maxSeq + 1).padStart(4, '0')}`;
     const salePayload: Omit<Sale, 'id' | 'isDemoRecord'> = {
       branchId: input.branchId,
       invoiceNumber,
@@ -1041,7 +1119,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (debtAmount > 0 && input.customerId) {
       setCustomers((prev) =>
         prev.map((c) =>
-          c.id === input.customerId ? { ...c, outstandingDebt: c.outstandingDebt + debtAmount } : c
+          c.id === input.customerId
+            ? { ...c, outstandingDebt: round2(c.outstandingDebt + debtAmount) }
+            : c
         )
       );
     }
@@ -1052,25 +1132,24 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const recordCreditPayment = async (
     input: Omit<CreditPayment, 'id' | 'isDemoRecord' | 'date'>
-  ) => {
-    const payload = { ...input, date: new Date().toISOString() };
+  ): Promise<CreditPayment> => {
+    const round2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+    const payload = { ...input, amount: round2(input.amount), date: new Date().toISOString() };
+    let created: CreditPayment;
     if (persistenceMode === 'firebase' && effectiveOwnerId) {
-      const created = await createCreditPaymentAtomic(effectiveOwnerId, payload);
-      setCreditPayments((prev) => [created, ...prev]);
+      created = await createCreditPaymentAtomic(effectiveOwnerId, payload);
     } else {
-      setCreditPayments((prev) => [
-        { ...payload, id: `cp-${Date.now()}`, isDemoRecord: true },
-        ...prev,
-      ]);
+      created = { ...payload, id: `cp-${Date.now()}`, isDemoRecord: true };
     }
-
+    setCreditPayments((prev) => [created, ...prev]);
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === input.customerId
-          ? { ...c, outstandingDebt: Math.max(0, c.outstandingDebt - input.amount) }
+          ? { ...c, outstandingDebt: Math.max(0, round2(c.outstandingDebt - created.amount)) }
           : c
       )
     );
+    return created;
   };
 
   const addWarrantyClaim = async (
@@ -1130,6 +1209,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const deleteExpense = async (id: string) => {
+    if (!isOwnerSession()) {
+      throw new Error('OWNER_ONLY_DELETE');
+    }
     if (persistenceMode === 'firebase' && firebaseUser) {
       await deleteExpenseDoc(id);
     }
@@ -1225,7 +1307,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const clearInviteNotice = () => setInviteNotice(null);
 
   const updateSettings = async (partial: Partial<ShopSettings>) => {
-    const next = { ...settings, ...partial };
+    const next = { ...settings, ...partial, enforceUniqueImei: true };
     setSettings(next);
     if (persistenceMode === 'firebase' && effectiveOwnerId) {
       await saveShopSettingsDoc(effectiveOwnerId, next);
@@ -1260,6 +1342,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setLanguage,
         currentPage,
         setCurrentPage,
+        canGoBack,
+        goBack,
         isAuthenticated,
         activeUser,
         loginWithGoogleAccount,

@@ -203,7 +203,7 @@ const audioAi = geminiApiKey
   : null;
 
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 60;
+const RATE_MAX_REQUESTS = 25;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function pruneRateBuckets(now: number): void {
@@ -216,6 +216,68 @@ function pruneRateBuckets(now: number): void {
   if (rateBuckets.size > 1000) {
     rateBuckets.clear();
   }
+}
+
+function normalizeHost(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed.replace(/:443$/, '').replace(/:80$/, '');
+}
+
+function getAllowedRequestHosts(req: Request): Set<string> {
+  const hosts = new Set<string>();
+  const forwarded = req.headers['x-forwarded-host'];
+  if (typeof forwarded === 'string') {
+    for (const part of forwarded.split(',')) {
+      const normalized = normalizeHost(part);
+      if (normalized) hosts.add(normalized);
+    }
+  }
+  if (typeof req.headers.host === 'string') {
+    const normalized = normalizeHost(req.headers.host);
+    if (normalized) hosts.add(normalized);
+  }
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      const normalized = normalizeHost(new URL(appUrl).host);
+      if (normalized) hosts.add(normalized);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  return hosts;
+}
+
+function sameOriginMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const secFetchSite =
+    typeof req.headers['sec-fetch-site'] === 'string'
+      ? req.headers['sec-fetch-site'].trim().toLowerCase()
+      : '';
+  if (secFetchSite === 'same-origin') {
+    next();
+    return;
+  }
+  if (secFetchSite === 'cross-site') {
+    res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+    return;
+  }
+
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === 'string' && originHeader.trim() !== '') {
+    try {
+      const originHost = normalizeHost(new URL(originHeader).host);
+      const allowedHosts = getAllowedRequestHosts(req);
+      if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+        res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+  }
+  next();
 }
 
 function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -443,7 +505,17 @@ function buildChatPrompt(body: AiChatRequestBody) {
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=(), microphone=(self)');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
   app.use(express.json({ limit: '512kb' }));
   app.use(express.text({ type: 'text/plain', limit: '512kb' }));
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
@@ -486,7 +558,7 @@ async function startServer() {
     res.send(manifestJson);
   });
 
-  app.post('/api/ai/chat/stream', rateLimitMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/chat/stream', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!ai) {
       res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
       return;
@@ -555,8 +627,9 @@ async function startServer() {
     } catch (error) {
       if (!clientClosed) {
         const msg = error instanceof Error ? error.message : 'Failed to generate AI response.';
+        console.warn(`[AI chat stream] failed: ${msg.slice(0, 220)}`);
         writeEvent({
-          error: isRateLimitError(msg) ? 'AI_QUOTA_EXCEEDED' : msg,
+          error: isRateLimitError(msg) ? 'AI_QUOTA_EXCEEDED' : 'AI_REQUEST_FAILED',
         });
       }
     } finally {
@@ -567,7 +640,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/chat', rateLimitMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/chat', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!ai) {
       res.status(503).json({
         error: 'GEMINI_API_KEY is not configured on the server.',
@@ -612,7 +685,13 @@ async function startServer() {
         : errMessage.toLowerCase().includes('timeout')
         ? 504
         : 500;
-      res.status(statusCode).json({ error: errMessage });
+      console.warn(`[AI chat] failed (${statusCode}): ${errMessage.slice(0, 220)}`);
+      const safeError = isRateLimitError(errMessage)
+        ? 'AI_QUOTA_EXCEEDED'
+        : statusCode === 504
+        ? 'REQUEST_TIMEOUT'
+        : 'AI_REQUEST_FAILED';
+      res.status(statusCode).json({ error: safeError });
     }
   });
 
@@ -685,10 +764,16 @@ async function startServer() {
         ? 504
         : 502;
     console.warn(`[TTS] failed (${statusCode}): ${lastErrorMessage.slice(0, 220)}`);
-    res.status(statusCode).json({ error: lastErrorMessage });
+    const safeError =
+      statusCode === 503
+        ? 'TTS_UNAVAILABLE'
+        : statusCode === 504
+        ? 'REQUEST_TIMEOUT'
+        : 'TTS_REQUEST_FAILED';
+    res.status(statusCode).json({ error: safeError });
   };
 
-  app.post('/api/ai/tts/stream', rateLimitMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/tts/stream', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!audioAi) {
       res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
       return;
@@ -846,7 +931,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/tts', rateLimitMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/ai/tts', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!audioAi) {
       res.status(503).json({
         error: 'GEMINI_API_KEY is not configured on the server.',

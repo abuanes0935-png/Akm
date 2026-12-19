@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard } from 'lucide-react';
+import { CheckCircle2, CreditCard, Printer } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getPaymentMethodLabel, translations } from '../i18n/translations';
+import { formatReadableError } from '../lib/firebase/errors';
 import { formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { MetricCard } from '../components/ui/MetricCard';
 import { Modal } from '../components/ui/Modal';
+import { ReceiptModal, type ReceiptPayload } from '../components/ui/ReceiptModal';
 
 export const CreditManagementPage: React.FC = () => {
   const { language, persistenceMode, customers, creditPayments, activeBranchId, recordCreditPayment } = useShopStore();
@@ -32,23 +34,56 @@ export const CreditManagementPage: React.FC = () => {
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'cash' | 'telebirr' | 'cbe_transfer'>('cbe_transfer');
   const [note, setNote] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptPayload | null>(null);
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
 
-  const handlePayment = (e: React.FormEvent) => {
+  const handlePayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCustomer) return;
-    const payAmt = Math.min(selectedCustomer.outstandingDebt, Math.max(0.01, Number(amount) || 0));
-    recordCreditPayment({
-      branchId: selectedCustomer.branchId,
-      customerId: selectedCustomer.id,
-      amount: payAmt,
-      method,
-      note: note.trim() || (isAm ? 'የብድር ክፍያ' : 'Installment repayment'),
-    });
-    setSelectedCustomerId(null);
-    setAmount('');
-    setNote('');
+    if (!selectedCustomer || isSubmitting) return;
+    const rawNum = Number(amount);
+    if (!Number.isFinite(rawNum) || rawNum <= 0) {
+      setPaymentError(
+        isAm ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ።' : 'Please enter a valid payment amount greater than zero.'
+      );
+      return;
+    }
+    const payAmt = Math.min(selectedCustomer.outstandingDebt, Math.round(rawNum * 100) / 100);
+    setPaymentError(null);
+    setPaymentNotice(null);
+    setIsSubmitting(true);
+    try {
+      const created = await recordCreditPayment({
+        branchId: selectedCustomer.branchId,
+        customerId: selectedCustomer.id,
+        amount: payAmt,
+        method,
+        note: note.trim() || (isAm ? 'የብድር ክፍያ' : 'Installment repayment'),
+      });
+      const remainingDebt = Math.max(0, Math.round((selectedCustomer.outstandingDebt - created.amount) * 100) / 100);
+      setReceipt({
+        kind: 'credit_payment',
+        payment: created,
+        customerName: selectedCustomer.name,
+        customerPhone: selectedCustomer.phone,
+        remainingDebt,
+      });
+      setPaymentNotice(
+        isAm
+          ? `የ${selectedCustomer.name} ክፍያ (${formatETB(created.amount, language)}) በተሳካ ሁኔታ ተመዝግቧል።`
+          : `Payment of ${formatETB(created.amount, language)} recorded for ${selectedCustomer.name}.`
+      );
+      setSelectedCustomerId(null);
+      setAmount('');
+      setNote('');
+    } catch (err) {
+      setPaymentError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -66,6 +101,13 @@ export const CreditManagementPage: React.FC = () => {
             : 'Track customer credit balances and record installment settlements.'
         }
       />
+
+      {paymentNotice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{paymentNotice}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
         <MetricCard
@@ -197,18 +239,37 @@ export const CreditManagementPage: React.FC = () => {
           <>
             <div className="divide-y divide-slate-100 md:hidden">
               {visiblePayments.map((p) => {
-                const cust = customers.find((c) => c.id === p.customerId)?.name ?? '-';
+                const custObj = customers.find((c) => c.id === p.customerId);
+                const cust = custObj?.name ?? '-';
                 return (
-                  <div key={p.id} className="space-y-1 px-4 py-3">
+                  <div key={p.id} className="space-y-1.5 px-4 py-3">
                     <div className="flex items-start justify-between gap-2">
                       <p className="truncate text-sm font-medium text-slate-900">{cust}</p>
                       <p className="shrink-0 font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                         {formatETB(p.amount, language)}
                       </p>
                     </div>
-                    <p className="text-xs text-slate-600">
-                      {getPaymentMethodLabel(p.method, language)} · {formatDateShort(p.date, language)}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-slate-600">
+                        {getPaymentMethodLabel(p.method, language)} · {formatDateShort(p.date, language)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReceipt({
+                            kind: 'credit_payment',
+                            payment: p,
+                            customerName: cust,
+                            customerPhone: custObj?.phone,
+                            remainingDebt: custObj?.outstandingDebt,
+                          })
+                        }
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Printer className="h-3 w-3" />
+                        {isAm ? 'ደረሰኝ' : 'Receipt'}
+                      </button>
+                    </div>
                     {p.note && <p className="text-[11px] text-slate-500">{p.note}</p>}
                   </div>
                 );
@@ -223,12 +284,14 @@ export const CreditManagementPage: React.FC = () => {
                     <th className="px-4 py-3">{isAm ? 'የክፍያ ዘዴ' : 'Method'}</th>
                     <th className="px-4 py-3">{isAm ? 'ማስታወሻ' : 'Note'}</th>
                     <th className="px-4 py-3">{t.common.date}</th>
-                    <th className="px-5 py-3 text-right">{t.common.amount}</th>
+                    <th className="px-4 py-3 text-right">{t.common.amount}</th>
+                    <th className="px-5 py-3 text-right">{isAm ? 'ደረሰኝ' : 'Receipt'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visiblePayments.map((p) => {
-                    const cust = customers.find((c) => c.id === p.customerId)?.name ?? '-';
+                    const custObj = customers.find((c) => c.id === p.customerId);
+                    const cust = custObj?.name ?? '-';
                     return (
                       <tr key={p.id}>
                         <td className="px-5 py-3 font-medium text-slate-900">{cust}</td>
@@ -237,8 +300,26 @@ export const CreditManagementPage: React.FC = () => {
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">{p.note}</td>
                         <td className="px-4 py-3 text-xs text-slate-500">{formatDateShort(p.date, language)}</td>
-                        <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                           {formatETB(p.amount, language)}
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReceipt({
+                                kind: 'credit_payment',
+                                payment: p,
+                                customerName: cust,
+                                customerPhone: custObj?.phone,
+                                remainingDebt: custObj?.outstandingDebt,
+                              })
+                            }
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            {isAm ? 'ደረሰኝ' : 'Receipt'}
+                          </button>
                         </td>
                       </tr>
                     );
@@ -252,11 +333,20 @@ export const CreditManagementPage: React.FC = () => {
 
       <Modal
         open={Boolean(selectedCustomer)}
-        onClose={() => setSelectedCustomerId(null)}
+        onClose={() => {
+          if (isSubmitting) return;
+          setSelectedCustomerId(null);
+          setPaymentError(null);
+        }}
         title={`${isAm ? 'ክፍያ መዝግብ' : 'Record Payment'} · ${selectedCustomer?.name ?? ''}`}
         subtitle={`${isAm ? 'የአሁኑ ቀሪ ዕዳ' : 'Current Balance'}: ${formatETB(selectedCustomer?.outstandingDebt ?? 0, language)}`}
       >
-        <form onSubmit={handlePayment} className="space-y-4">
+        <form onSubmit={(e) => void handlePayment(e)} className="space-y-4">
+          {paymentError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {paymentError}
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
               {isAm ? 'የተከፈለ መጠን (ብር)' : 'Amount Paid (ETB)'}
@@ -301,20 +391,33 @@ export const CreditManagementPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setSelectedCustomerId(null)}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              disabled={isSubmitting}
+              onClick={() => {
+                setSelectedCustomerId(null);
+                setPaymentError(null);
+              }}
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-50"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {isAm ? 'ክፍያውን አረጋግጥ' : 'Confirm Settlement'}
+              {isSubmitting
+                ? isAm
+                  ? 'በማስቀመጥ ላይ...'
+                  : 'Saving...'
+                : isAm
+                ? 'ክፍያውን አረጋግጥ'
+                : 'Confirm Settlement'}
             </button>
           </div>
         </form>
       </Modal>
+
+      <ReceiptModal receipt={receipt} onClose={() => setReceipt(null)} />
     </div>
   );
 };

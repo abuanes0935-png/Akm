@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import type { Customer } from '../types/shop';
 import { formatETB } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
@@ -26,6 +27,9 @@ export const CustomersPage: React.FC = () => {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [deletingCustomer, setDeletingCustomer] = useState<Customer | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const defaultBranchId =
     activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
@@ -59,6 +63,7 @@ export const CustomersPage: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingCustomer(null);
+    setFormError(null);
     setForm({
       branchId: defaultBranchId,
       name: '',
@@ -73,6 +78,7 @@ export const CustomersPage: React.FC = () => {
 
   const openEditModal = (cust: Customer) => {
     setEditingCustomer(cust);
+    setFormError(null);
     setForm({
       branchId: cust.branchId,
       name: cust.name,
@@ -87,46 +93,58 @@ export const CustomersPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return;
-    if (editingCustomer) {
-      await updateCustomer(editingCustomer.id, {
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        email: form.email.trim() || undefined,
-        address: form.address.trim() || '-',
-        creditLimit: Number(form.creditLimit) || 0,
-        notes: form.notes.trim() || undefined,
+    if (isSubmitting || !form.name.trim()) return;
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      if (editingCustomer) {
+        await updateCustomer(editingCustomer.id, {
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim() || undefined,
+          address: form.address.trim() || '-',
+          creditLimit: Math.max(0, Math.round((Number(form.creditLimit) || 0) * 100) / 100),
+          notes: form.notes.trim() || undefined,
+        });
+      } else {
+        await addCustomer({
+          branchId: form.branchId || defaultBranchId || 'branch-main',
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim() || undefined,
+          address: form.address.trim() || '-',
+          creditLimit: Math.max(0, Math.round((Number(form.creditLimit) || 0) * 100) / 100),
+          outstandingDebt: 0,
+          notes: form.notes.trim() || undefined,
+        });
+      }
+      setEditingCustomer(null);
+      setForm({
+        branchId: defaultBranchId,
+        name: '',
+        phone: '',
+        email: '',
+        address: '',
+        creditLimit: '30000',
+        notes: '',
       });
-    } else {
-      await addCustomer({
-        branchId: form.branchId || defaultBranchId || 'branch-main',
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        email: form.email.trim() || undefined,
-        address: form.address.trim() || '-',
-        creditLimit: Number(form.creditLimit) || 0,
-        outstandingDebt: 0,
-        notes: form.notes.trim() || undefined,
-      });
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
     }
-    setEditingCustomer(null);
-    setForm({
-      branchId: defaultBranchId,
-      name: '',
-      phone: '',
-      email: '',
-      address: '',
-      creditLimit: '30000',
-      notes: '',
-    });
-    setModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
     if (!deletingCustomer) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteCustomer(deletingCustomer.id);
+      setDeletingCustomer(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingCustomer(null);
     } finally {
       setIsDeleting(false);
@@ -154,6 +172,13 @@ export const CustomersPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -282,8 +307,10 @@ export const CustomersPage: React.FC = () => {
       <Modal
         open={modalOpen}
         onClose={() => {
+          if (isSubmitting) return;
           setModalOpen(false);
           setEditingCustomer(null);
+          setFormError(null);
         }}
         title={
           editingCustomer
@@ -292,6 +319,12 @@ export const CustomersPage: React.FC = () => {
         }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ሙሉ ስም' : 'Full Name'}</label>
@@ -357,19 +390,22 @@ export const CustomersPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => {
                 setModalOpen(false);
                 setEditingCustomer(null);
+                setFormError(null);
               }}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-60"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

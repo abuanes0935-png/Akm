@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { formatETB, isValidImei } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import type { Product, TrackingType } from '../types/shop';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ProductImage } from '../components/ui/ProductImage';
@@ -59,6 +60,7 @@ export const ProductsPage: React.FC = () => {
   const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -248,8 +250,12 @@ export const ProductsPage: React.FC = () => {
   const handleConfirmDelete = async () => {
     if (!deletingProduct) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteProduct(deletingProduct.id);
+      setDeletingProduct(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingProduct(null);
     } finally {
       setIsDeleting(false);
@@ -557,6 +563,16 @@ export const ProductsPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       {missingWorkspaceBasics && (
         <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-blue-200 bg-blue-50/70 p-4 sm:flex-row sm:items-center">

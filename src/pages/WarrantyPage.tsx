@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getImeiStatusLabel, getWarrantyStatusLabel, translations } from '../i18n/translations';
 import type { WarrantyStatus } from '../types/shop';
 import { formatDateShort } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 
@@ -23,6 +24,10 @@ export const WarrantyPage: React.FC = () => {
   const t = translations[language];
   const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [pageNotice, setPageNotice] = useState<string | null>(null);
 
   const defaultBranchId =
     activeBranchId !== 'all' ? activeBranchId : branches[0]?.id ?? '';
@@ -51,6 +56,7 @@ export const WarrantyPage: React.FC = () => {
   );
 
   const openCreateModal = () => {
+    setFormError(null);
     setForm({
       branchId: defaultBranchId,
       productId: products[0]?.id ?? '',
@@ -62,22 +68,51 @@ export const WarrantyPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleStatusChange = async (id: string, status: WarrantyStatus) => {
+    setPageError(null);
+    setPageNotice(null);
+    try {
+      await updateWarrantyStatus(id, status);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.productId || !form.customerId) return;
+    if (isSubmitting) return;
+    if (!form.productId || !form.customerId) {
+      setFormError(
+        isAm ? 'እባክዎ ደንበኛ እና ምርት ይምረጡ።' : 'Please select a customer and product.'
+      );
+      return;
+    }
     const matchedUnit = imeiUnits.find((u) => u.id === form.imeiUnitId);
-    addWarrantyClaim({
-      branchId: form.branchId || defaultBranchId || 'branch-main',
-      productId: form.productId,
-      imeiUnitId: matchedUnit?.id,
-      imei1: matchedUnit?.imei1,
-      customerId: form.customerId,
-      issueDescription: form.issueDescription.trim(),
-      status: 'intake',
-      warrantyExpiry: form.warrantyExpiry,
-    });
-    setForm((prev) => ({ ...prev, issueDescription: '', imeiUnitId: '' }));
-    setModalOpen(false);
+    setFormError(null);
+    setPageError(null);
+    setPageNotice(null);
+    setIsSubmitting(true);
+    try {
+      await addWarrantyClaim({
+        branchId: form.branchId || defaultBranchId || 'branch-main',
+        productId: form.productId,
+        imeiUnitId: matchedUnit?.id,
+        imei1: matchedUnit?.imei1,
+        customerId: form.customerId,
+        issueDescription: form.issueDescription.trim(),
+        status: 'intake',
+        warrantyExpiry: form.warrantyExpiry,
+      });
+      setForm((prev) => ({ ...prev, issueDescription: '', imeiUnitId: '' }));
+      setModalOpen(false);
+      setPageNotice(
+        isAm ? 'የዋስትና ጥያቄው በትክክል ተመዝግቧል።' : 'Warranty claim logged successfully.'
+      );
+    } catch (err) {
+      setFormError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -101,6 +136,20 @@ export const WarrantyPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+          <span>{pageError}</span>
+        </div>
+      )}
+
+      {pageNotice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{pageNotice}</span>
+        </div>
+      )}
 
       {visibleWarranties.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
@@ -132,7 +181,7 @@ export const WarrantyPage: React.FC = () => {
                   <select
                     aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
                     value={w.status}
-                    onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
+                    onChange={(e) => void handleStatusChange(w.id, e.target.value as WarrantyStatus)}
                     className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800"
                   >
                     <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
@@ -182,7 +231,7 @@ export const WarrantyPage: React.FC = () => {
                           <select
                             aria-label={`${isAm ? 'ሁኔታ' : 'Status for'} ${w.claimNumber}`}
                             value={w.status}
-                            onChange={(e) => updateWarrantyStatus(w.id, e.target.value as WarrantyStatus)}
+                            onChange={(e) => void handleStatusChange(w.id, e.target.value as WarrantyStatus)}
                             className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
                           >
                             <option value="intake">{getWarrantyStatusLabel('intake', language)}</option>
@@ -201,8 +250,22 @@ export const WarrantyPage: React.FC = () => {
         </>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={isAm ? 'የዋስትና ጥያቄ መዝግብ' : 'Log Warranty Claim'}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          if (isSubmitting) return;
+          setModalOpen(false);
+          setFormError(null);
+        }}
+        title={isAm ? 'የዋስትና ጥያቄ መዝግብ' : 'Log Warranty Claim'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'ደንበኛ' : 'Customer'}</label>
             <select
@@ -295,16 +358,21 @@ export const WarrantyPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              disabled={isSubmitting}
+              onClick={() => {
+                setModalOpen(false);
+                setFormError(null);
+              }}
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-60"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

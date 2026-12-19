@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Plus } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getPurchaseStatusLabel, translations } from '../i18n/translations';
 import { formatDateShort, formatETB } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 
@@ -11,6 +12,9 @@ export const PurchasesPage: React.FC = () => {
   const t = translations[language];
   const isAm = language === 'am';
   const [modalOpen, setModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
 
   const visiblePurchases = useMemo(
     () => purchases.filter((po) => activeBranchId === 'all' || po.branchId === activeBranchId),
@@ -50,21 +54,44 @@ export const PurchasesPage: React.FC = () => {
     }
   }, [products, productId]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const prod = products.find((p) => p.id === productId);
-    if (!prod || !supplierId || !branchId) return;
-    const qty = Math.max(1, Number(quantity) || 1);
-    const cost = Math.max(0, Number(unitCost) || 0);
-    addPurchase({
-      branchId,
-      supplierId,
-      date: new Date().toISOString(),
-      items: [{ productId: prod.id, productName: prod.name, quantity: qty, unitCost: cost }],
-      totalCost: qty * cost,
-      paymentStatus,
-    });
-    setModalOpen(false);
+    if (!prod || !supplierId || !branchId) {
+      setFormError(
+        isAm
+          ? 'እባክዎ አቅራቢ፣ ቅርንጫፍ እና ምርት ይምረጡ።'
+          : 'Please select a supplier, branch, and product.'
+      );
+      return;
+    }
+    const qty = Math.max(1, Math.round(Number(quantity) || 1));
+    const cost = Math.max(0, Math.round((Number(unitCost) || 0) * 100) / 100);
+    const totalCost = Math.round(qty * cost * 100) / 100;
+    setFormError(null);
+    setFormNotice(null);
+    setIsSubmitting(true);
+    try {
+      await addPurchase({
+        branchId,
+        supplierId,
+        date: new Date().toISOString(),
+        items: [{ productId: prod.id, productName: prod.name, quantity: qty, unitCost: cost }],
+        totalCost,
+        paymentStatus,
+      });
+      setModalOpen(false);
+      setFormNotice(
+        isAm
+          ? `የግዥ ትዕዛዝ (${prod.name} ×${qty}) በትክክል ተመዝግቧል።`
+          : `Purchase order recorded (${prod.name} ×${qty}).`
+      );
+    } catch (err) {
+      setFormError(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -80,7 +107,10 @@ export const PurchasesPage: React.FC = () => {
         action={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setFormError(null);
+              setModalOpen(true);
+            }}
             className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap sm:min-h-[40px] sm:w-auto"
           >
             <Plus className="h-4 w-4" />
@@ -88,6 +118,13 @@ export const PurchasesPage: React.FC = () => {
           </button>
         }
       />
+
+      {formNotice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{formNotice}</span>
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         {visiblePurchases.length === 0 ? (
@@ -173,8 +210,22 @@ export const PurchasesPage: React.FC = () => {
         )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={isAm ? 'ግዥ መዝግብ' : 'Record Purchase Order'}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          if (isSubmitting) return;
+          setModalOpen(false);
+          setFormError(null);
+        }}
+        title={isAm ? 'ግዥ መዝግብ' : 'Record Purchase Order'}
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">{isAm ? 'አቅራቢ' : 'Supplier'}</label>
@@ -258,16 +309,21 @@ export const PurchasesPage: React.FC = () => {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              disabled={isSubmitting}
+              onClick={() => {
+                setModalOpen(false);
+                setFormError(null);
+              }}
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-60"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

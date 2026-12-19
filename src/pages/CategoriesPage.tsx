@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import type { Category, TrackingType } from '../types/shop';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
@@ -75,6 +76,7 @@ export const CategoriesPage: React.FC = () => {
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [addingPresetKey, setAddingPresetKey] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [nameEn, setNameEn] = useState('');
   const [nameAm, setNameAm] = useState('');
   const [trackingType, setTrackingType] = useState<TrackingType>('quantity');
@@ -90,6 +92,7 @@ export const CategoriesPage: React.FC = () => {
 
   const handleAddPreset = async (preset: (typeof STANDARD_CATEGORY_PRESETS)[number]) => {
     setAddingPresetKey(preset.nameEn);
+    setPageError(null);
     try {
       await addCategory({
         nameEn: preset.nameEn,
@@ -97,6 +100,8 @@ export const CategoriesPage: React.FC = () => {
         trackingType: preset.trackingType,
         description: preset.description,
       });
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
     } finally {
       setAddingPresetKey(null);
     }
@@ -123,29 +128,38 @@ export const CategoriesPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameEn.trim()) return;
+    setPageError(null);
     const payload = {
       nameEn: nameEn.trim(),
       nameAm: nameAm.trim() || nameEn.trim(),
       trackingType,
       description: description.trim(),
     };
-    if (editingCategory) {
-      await updateCategory(editingCategory.id, payload);
-    } else {
-      await addCategory(payload);
+    try {
+      if (editingCategory) {
+        await updateCategory(editingCategory.id, payload);
+      } else {
+        await addCategory(payload);
+      }
+      setEditingCategory(null);
+      setNameEn('');
+      setNameAm('');
+      setDescription('');
+      setModalOpen(false);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
     }
-    setEditingCategory(null);
-    setNameEn('');
-    setNameAm('');
-    setDescription('');
-    setModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
     if (!deletingCategory) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteCategory(deletingCategory.id);
+      setDeletingCategory(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingCategory(null);
     } finally {
       setIsDeleting(false);
@@ -177,6 +191,16 @@ export const CategoriesPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       {missingPresets.length > 0 && (
         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4">

@@ -67,6 +67,10 @@ service cloud.firestore {
       );
     }
 
+    function isDocOwnerOrAdmin(ownerId) {
+      return isVerifiedUser() && (ownerId == request.auth.uid || isAdmin());
+    }
+
     function isNonEmptyString(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
@@ -76,7 +80,11 @@ service cloud.firestore {
     }
 
     function isNonNegativeNumber(val) {
-      return (val is int || val is float) && val >= 0;
+      return (val is int || val is float) && val >= 0 && val <= 1000000000;
+    }
+
+    function isPositiveNumber(val) {
+      return (val is int || val is float) && val > 0 && val <= 1000000000;
     }
 
     function isValidImei15(val) {
@@ -282,7 +290,7 @@ service cloud.firestore {
         isWorkspaceAccess(data.ownerId) &&
         isValidId(data.branchId) &&
         isValidId(data.customerId) &&
-        (data.amount is int || data.amount is float) && data.amount > 0 &&
+        isPositiveNumber(data.amount) &&
         data.method in ['cash', 'telebirr', 'cbe_transfer'] &&
         isNonEmptyString(data.date, 64) &&
         isBoundedString(data.note, 240) &&
@@ -314,7 +322,7 @@ service cloud.firestore {
         isValidId(data.branchId) &&
         isNonEmptyString(data.title, 140) &&
         data.category in ['rent', 'utilities', 'salaries', 'marketing', 'logistics', 'other'] &&
-        (data.amount is int || data.amount is float) && data.amount > 0 &&
+        isPositiveNumber(data.amount) &&
         isNonEmptyString(data.date, 64) &&
         isBoundedString(data.paidBy, 100) &&
         (!('note' in data) || isBoundedString(data.note, 240)) &&
@@ -400,7 +408,7 @@ service cloud.firestore {
         data.currency == 'ETB' &&
         isNonNegativeNumber(data.defaultTaxRate) &&
         data.allowNegativeAccessoryStock is bool &&
-        data.enforceUniqueImei is bool &&
+        data.enforceUniqueImei == true &&
         isValidId(data.activeBranchId) &&
         data.updatedAt is timestamp;
     }
@@ -456,7 +464,7 @@ service cloud.firestore {
       allow update: if isValidId(categoryId) && isValidCategory(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAm', 'trackingType', 'description']);
-      allow delete: if isValidId(categoryId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(categoryId) && isDocOwnerOrAdmin(existing().ownerId);
     }
 
     match /brands/{brandId} {
@@ -466,7 +474,7 @@ service cloud.firestore {
       allow update: if isValidId(brandId) && isValidBrand(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'country', 'supportNote']);
-      allow delete: if isValidId(brandId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(brandId) && isDocOwnerOrAdmin(existing().ownerId);
     }
 
     match /products/{productId} {
@@ -484,7 +492,7 @@ service cloud.firestore {
             'ram', 'storage', 'barcode', 'imageUrl', 'dualSim'
           ])
         );
-      allow delete: if isValidId(productId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(productId) && isDocOwnerOrAdmin(existing().ownerId);
     }
 
     match /imei_units/{unitId} {
@@ -492,18 +500,26 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(unitId) && isVerifiedUser() && isValidImeiUnit(incoming()) &&
         incoming().addedAt == request.time &&
-        exists(/databases/$(database)/documents/products/$(incoming().productId));
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == incoming().ownerId &&
+        getAfter(/databases/$(database)/documents/imei_locks/$(incoming().ownerId + '_' + incoming().imei1)).data.unitId == unitId &&
+        (!('imei2' in incoming()) || incoming().imei2 == '' ||
+          getAfter(/databases/$(database)/documents/imei_locks/$(incoming().ownerId + '_' + incoming().imei2)).data.unitId == unitId);
       allow update: if isValidId(unitId) && isValidImeiUnit(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().imei1 == existing().imei1 &&
-        incoming().addedAt == existing().addedAt && (
+        ((!('imei2' in incoming()) && !('imei2' in existing())) ||
+          (('imei2' in incoming()) && ('imei2' in existing()) && incoming().imei2 == existing().imei2)) &&
+        incoming().addedAt == existing().addedAt &&
+        (existing().status != 'sold' || incoming().status in ['sold', 'warranty_return'] || isDocOwnerOrAdmin(existing().ownerId)) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'saleId']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'condition', 'costPrice', 'notes'])
         );
-      allow delete: if isValidId(unitId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(unitId) && isDocOwnerOrAdmin(existing().ownerId) &&
+        (existing().status != 'sold' || isAdmin());
     }
 
     match /imei_locks/{lockId} {
@@ -513,9 +529,11 @@ service cloud.firestore {
       );
       allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(lockId) && isVerifiedUser() && isValidImeiLock(incoming()) &&
+        lockId == incoming().ownerId + '_' + incoming().imei &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(lockId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(lockId) && isWorkspaceAccess(existing().ownerId) &&
+        !existsAfter(/databases/$(database)/documents/imei_units/$(existing().unitId));
     }
 
     match /suppliers/{supplierId} {
@@ -525,13 +543,17 @@ service cloud.firestore {
       allow update: if isValidId(supplierId) && isValidSupplier(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactPerson', 'phone', 'email', 'city', 'balancePayable']);
-      allow delete: if isValidId(supplierId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(supplierId) && isDocOwnerOrAdmin(existing().ownerId) &&
+        (existing().balancePayable == 0 || isAdmin());
     }
 
     match /purchases/{purchaseId} {
       allow get: if isValidId(purchaseId) && isWorkspaceAccess(existing().ownerId);
       allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(purchaseId) && isVerifiedUser() && isValidPurchaseOrder(incoming()) && incoming().createdAt == request.time;
+      allow create: if isValidId(purchaseId) && isVerifiedUser() && isValidPurchaseOrder(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/suppliers/$(incoming().supplierId)) &&
+        get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerId == incoming().ownerId;
       allow update: if isValidId(purchaseId) && isValidPurchaseOrder(incoming()) && isAdmin() &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(purchaseId) && isAdmin();
@@ -547,7 +569,8 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['outstandingDebt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'creditLimit', 'notes'])
         );
-      allow delete: if isValidId(customerId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(customerId) && isDocOwnerOrAdmin(existing().ownerId) &&
+        (existing().outstandingDebt == 0 || isAdmin());
     }
 
     match /sales/{saleId} {
@@ -564,7 +587,8 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
       allow create: if isValidId(paymentId) && isVerifiedUser() && isValidCreditPayment(incoming()) &&
         incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/customers/$(incoming().customerId));
+        exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerId == incoming().ownerId;
       allow update: if false;
       allow delete: if isValidId(paymentId) && isAdmin();
     }
@@ -572,7 +596,12 @@ service cloud.firestore {
     match /warranties/{claimId} {
       allow get: if isValidId(claimId) && isWorkspaceAccess(existing().ownerId);
       allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(claimId) && isVerifiedUser() && isValidWarrantyClaim(incoming()) && incoming().createdAt == request.time;
+      allow create: if isValidId(claimId) && isVerifiedUser() && isValidWarrantyClaim(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerId == incoming().ownerId &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == incoming().ownerId;
       allow update: if isValidId(claimId) && isValidWarrantyClaim(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
@@ -590,7 +619,7 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'title', 'category', 'amount', 'date', 'paidBy', 'note'])
         );
-      allow delete: if isValidId(expenseId) && isWorkspaceAccess(existing().ownerId);
+      allow delete: if isValidId(expenseId) && isDocOwnerOrAdmin(existing().ownerId);
     }
 
     match /staff_members/{staffId} {

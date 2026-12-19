@@ -102,6 +102,7 @@ export default defineConfig(() => {
           theme_color: '#0A162E',
           background_color: '#0A162E',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
@@ -138,8 +139,8 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/index.html', '**/manifest.webmanifest'],
+          globPatterns: ['**/*.{ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/index.html', '**/manifest.webmanifest', 'assets/**'],
           ignoreURLParametersMatching: [/^v$/],
           navigateFallback: null,
           manifestTransforms: [
@@ -150,7 +151,8 @@ export default defineConfig(() => {
                   entry.url === 'index.html' ||
                   entry.url.endsWith('/index.html') ||
                   entry.url === 'manifest.webmanifest' ||
-                  entry.url.endsWith('/manifest.webmanifest')
+                  entry.url.endsWith('/manifest.webmanifest') ||
+                  entry.url.startsWith('assets/')
                 ) {
                   return false;
                 }

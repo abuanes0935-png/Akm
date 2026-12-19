@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, Plus, ShieldCheck } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { translations } from '../i18n/translations';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -15,6 +15,17 @@ export const SettingsPage: React.FC = () => {
     branches,
     addBranch,
     persistenceMode,
+    categories,
+    brands,
+    products,
+    imeiUnits,
+    suppliers,
+    purchases,
+    customers,
+    sales,
+    creditPayments,
+    warranties,
+    expenses,
   } = useShopStore();
   const t = translations[language];
   const isAm = language === 'am';
@@ -25,6 +36,7 @@ export const SettingsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [backupToast, setBackupToast] = useState(false);
 
   const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [branchSaving, setBranchSaving] = useState(false);
@@ -45,7 +57,6 @@ export const SettingsPage: React.FC = () => {
     draft.tinNumber !== settings.tinNumber ||
     draft.phone !== settings.phone ||
     draft.defaultTaxRate !== settings.defaultTaxRate ||
-    draft.enforceUniqueImei !== settings.enforceUniqueImei ||
     draft.allowNegativeAccessoryStock !== settings.allowNegativeAccessoryStock;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -59,7 +70,7 @@ export const SettingsPage: React.FC = () => {
         tinNumber: draft.tinNumber.trim(),
         phone: draft.phone.trim(),
         defaultTaxRate: Math.min(50, Math.max(0, Number(draft.defaultTaxRate) || 0)),
-        enforceUniqueImei: Boolean(draft.enforceUniqueImei),
+        enforceUniqueImei: true,
         allowNegativeAccessoryStock: Boolean(draft.allowNegativeAccessoryStock),
       });
       setSavedToast(true);
@@ -126,6 +137,40 @@ export const SettingsPage: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     link.remove();
+  };
+
+  const handleDownloadBackup = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      app: 'ab mobil.com',
+      version: 1,
+      settings,
+      branches,
+      categories,
+      brands,
+      products,
+      imeiUnits,
+      suppliers,
+      purchases,
+      customers,
+      sales,
+      creditPayments,
+      warranties,
+      expenses,
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `ab-mobil-backup-${dateTag}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    setBackupToast(true);
+    window.setTimeout(() => setBackupToast(false), 3500);
   };
 
   return (
@@ -243,16 +288,24 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="space-y-3 border-t border-slate-100 pt-4">
-            <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-xs font-medium text-slate-800">
+            <label className="flex min-h-[36px] cursor-not-allowed items-start gap-3 text-xs font-medium text-slate-800">
               <input
                 type="checkbox"
-                checked={draft.enforceUniqueImei}
-                onChange={(e) => setDraft({ ...draft, enforceUniqueImei: e.target.checked })}
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
+                checked={true}
+                disabled={true}
+                readOnly
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 opacity-80"
               />
-              {isAm
-                ? 'በሁሉም ቅርንጫፎች የተደገመ IMEI 1 / IMEI 2 እንዳይመዘገብ ከልክል'
-                : 'Prevent duplicate IMEI 1 / IMEI 2 registration across all branches'}
+              <span>
+                {isAm
+                  ? 'በሁሉም ቅርንጫፎች የተደገመ IMEI 1 / IMEI 2 እንዳይመዘገብ ከልክል (ሁልጊዜ ንቁ)'
+                  : 'Prevent duplicate IMEI 1 / IMEI 2 registration across all branches (Always Active)'}
+                <span className="mt-0.5 block text-[11px] font-normal text-slate-500">
+                  {isAm
+                    ? 'ይህ ጥበቃ በዳታ ቤዝ ደረጃም በቋሚነት ተቆልፏል፤ ተመሳሳይ IMEI በፍጹም አይመዘገብም።'
+                    : 'Permanently enforced at both form and database levels to guarantee unique IMEI records.'}
+                </span>
+              </span>
             </label>
             <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-xs font-medium text-slate-800">
               <input
@@ -342,6 +395,47 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Data protection & backup */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                {isAm ? 'የመረጃ ጥበቃ እና ምትኬ (Backup)' : 'Data Protection & Backup'}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                {isAm
+                  ? 'መረጃዎ በክላውድ እና በስልክዎ/ኮምፒውተርዎ ከመስመር ውጭ ማህደረ ትውስታ ይቀመጣል። የተሸጡ ስልኮች (IMEI)፣ ያልተከፈለ ዕዳ ያለባቸው ደንበኞች እና አቅራቢዎች እንዳይሰረዙ ተቆልፈዋል።'
+                  : 'Shop data is synced to the cloud and cached offline on this device. Sold IMEIs and records with unpaid balances are protected against accidental deletion.'}
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-medium text-slate-500">
+                <span>{isAm ? `ምርቶች፡ ${products.length}` : `Products: ${products.length}`}</span>
+                <span>{isAm ? `IMEI፡ ${imeiUnits.length}` : `IMEIs: ${imeiUnits.length}`}</span>
+                <span>{isAm ? `ሽያጮች፡ ${sales.length}` : `Sales: ${sales.length}`}</span>
+                <span>{isAm ? `ደንበኞች፡ ${customers.length}` : `Customers: ${customers.length}`}</span>
+              </div>
+              {backupToast && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {isAm ? 'የመረጃ ምትኬ ፋይል ወርዷል።' : 'Backup file downloaded.'}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadBackup}
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span>{isAm ? 'ሙሉ ምትኬ አውርድ (JSON)' : 'Download Full Backup (JSON)'}</span>
+          </button>
+        </div>
+      </section>
 
       {/* Brand logo preview & download */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">

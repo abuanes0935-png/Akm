@@ -93,6 +93,17 @@ define(['./workbox-e82df9a2'], (function (workbox) { 'use strict';
       statuses: [200]
     })]
   }), 'GET');
+  workbox.registerRoute(({
+    url
+  }) => url.origin === self.location.origin && /^\/(pwa-(?:maskable-)?(?:192|512)x(?:192|512)\.png|apple-touch-icon\.png|favicon-32x32\.png|favicon\.ico|icon\.svg)$/.test(url.pathname), new workbox.CacheFirst({
+    "cacheName": "ab-icons-v1",
+    plugins: [new workbox.CacheableResponsePlugin({
+      statuses: [200]
+    }), new workbox.ExpirationPlugin({
+      maxEntries: 12,
+      maxAgeSeconds: 2592000
+    })]
+  }), 'GET');
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",
     plugins: [new workbox.ExpirationPlugin({

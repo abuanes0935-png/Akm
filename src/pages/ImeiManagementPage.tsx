@@ -4,6 +4,7 @@ import { useShopStore } from '../context/ShopStoreContext';
 import { getDeviceConditionLabel, translations } from '../i18n/translations';
 import type { DeviceCondition, ImeiStatus, ImeiUnit } from '../types/shop';
 import { formatDateShort, formatETB } from '../utils/formatters';
+import { formatReadableError } from '../lib/firebase/errors';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDeleteModal } from '../components/ui/ConfirmDeleteModal';
@@ -37,7 +38,9 @@ export const ImeiManagementPage: React.FC = () => {
   const [editingUnit, setEditingUnit] = useState<ImeiUnit | null>(null);
   const [deletingUnit, setDeletingUnit] = useState<ImeiUnit | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     productId: smartphoneProducts[0]?.id ?? '',
@@ -70,6 +73,26 @@ export const ImeiManagementPage: React.FC = () => {
   }, [smartphoneProducts, branches, editingUnit]);
 
   const selectedProduct = smartphoneProducts.find((p) => p.id === form.productId);
+
+  const normalizedImei1 = form.imei1.trim().replace(/\D/g, '');
+  const normalizedImei2 = selectedProduct?.dualSim ? form.imei2.trim().replace(/\D/g, '') : '';
+
+  const findExistingMatch = (imei: string): ImeiUnit | undefined => {
+    if (!/^[0-9]{15}$/.test(imei)) return undefined;
+    return imeiUnits.find((u) => {
+      if (editingUnit && u.id === editingUnit.id) return false;
+      const u1 = u.imei1.replace(/\D/g, '');
+      const u2 = u.imei2?.replace(/\D/g, '') ?? '';
+      return u1 === imei || (u2 !== '' && u2 === imei);
+    });
+  };
+
+  const imei1Conflict = !editingUnit ? findExistingMatch(normalizedImei1) : undefined;
+  const imei2Conflict =
+    !editingUnit && normalizedImei2 ? findExistingMatch(normalizedImei2) : undefined;
+  const sameSimConflict =
+    !editingUnit && Boolean(normalizedImei1 && normalizedImei2 && normalizedImei1 === normalizedImei2);
+  const hasLiveDuplicate = Boolean(imei1Conflict || imei2Conflict || sameSimConflict);
 
   const filteredUnits = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -132,7 +155,29 @@ export const ImeiManagementPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorKey(null);
+
+    if (!editingUnit) {
+      if (!/^[0-9]{15}$/.test(normalizedImei1)) {
+        setErrorKey('invalidFormatError');
+        return;
+      }
+      if (normalizedImei2 && !/^[0-9]{15}$/.test(normalizedImei2)) {
+        setErrorKey('invalidFormatError');
+        return;
+      }
+      if (sameSimConflict) {
+        setErrorKey('sameSimError');
+        return;
+      }
+      if (imei1Conflict || imei2Conflict) {
+        setErrorKey('duplicateError');
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
     try {
       if (editingUnit) {
         await updateImeiUnit(editingUnit.id, {
@@ -160,8 +205,8 @@ export const ImeiManagementPage: React.FC = () => {
       const res = await registerImeiUnit({
         productId: targetProdId,
         branchId: targetBranchId,
-        imei1: form.imei1,
-        imei2: targetProd?.dualSim ? form.imei2 : undefined,
+        imei1: normalizedImei1,
+        imei2: targetProd?.dualSim && normalizedImei2 ? normalizedImei2 : undefined,
         condition: form.condition,
         costPrice: Number(form.costPrice) || 0,
         notes: form.notes,
@@ -175,15 +220,21 @@ export const ImeiManagementPage: React.FC = () => {
       setForm((prev) => ({ ...prev, imei1: '', imei2: '', notes: '' }));
       setModalOpen(false);
     } catch (err) {
-      setErrorKey(err instanceof Error ? err.message : 'duplicateError');
+      setErrorKey(formatReadableError(err, language));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleConfirmDelete = async () => {
     if (!deletingUnit) return;
     setIsDeleting(true);
+    setPageError(null);
     try {
       await deleteImeiUnit(deletingUnit.id);
+      setDeletingUnit(null);
+    } catch (err) {
+      setPageError(formatReadableError(err, language));
       setDeletingUnit(null);
     } finally {
       setIsDeleting(false);
@@ -229,6 +280,13 @@ export const ImeiManagementPage: React.FC = () => {
           </button>
         }
       />
+
+      {pageError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+          <span>{pageError}</span>
+        </div>
+      )}
 
       {/* Search & Status Tabs */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
@@ -417,8 +475,10 @@ export const ImeiManagementPage: React.FC = () => {
       <Modal
         open={modalOpen}
         onClose={() => {
+          if (isSubmitting) return;
           setModalOpen(false);
           setEditingUnit(null);
+          setErrorKey(null);
         }}
         title={editingUnit ? (isAm ? 'IMEI አስተካክል' : `${t.common.edit} IMEI`) : it.registerImei}
         subtitle={
@@ -465,8 +525,19 @@ export const ImeiManagementPage: React.FC = () => {
                 value={form.imei1}
                 onChange={(e) => setForm({ ...form, imei1: e.target.value.replace(/\D/g, '') })}
                 placeholder="356938104829999"
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
+                className={`min-h-[40px] w-full rounded-lg border px-3 font-mono text-sm disabled:bg-slate-100 focus:outline-none ${
+                  imei1Conflict || sameSimConflict
+                    ? 'border-red-400 bg-red-50/40 focus:border-red-600'
+                    : 'border-slate-300 focus:border-blue-600'
+                }`}
               />
+              {imei1Conflict && (
+                <p className="mt-1 text-[11px] font-medium text-red-700">
+                  {isAm
+                    ? `ቀድሞ ተመዝግቧል፡ ${products.find((p) => p.id === imei1Conflict.productId)?.name ?? 'ስልክ'} (${statusLabel(imei1Conflict.status).text})`
+                    : `Already registered: ${products.find((p) => p.id === imei1Conflict.productId)?.name ?? 'Device'} (${statusLabel(imei1Conflict.status).text})`}
+                </p>
+              )}
             </div>
 
             <div>
@@ -481,8 +552,24 @@ export const ImeiManagementPage: React.FC = () => {
                 value={form.imei2}
                 onChange={(e) => setForm({ ...form, imei2: e.target.value.replace(/\D/g, '') })}
                 placeholder={selectedProduct?.dualSim ? '356938104829998' : (isAm ? 'ነጠላ ሲም ሞዴል' : 'Single-SIM model')}
-                className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
+                className={`min-h-[40px] w-full rounded-lg border px-3 font-mono text-sm disabled:bg-slate-100 focus:outline-none ${
+                  imei2Conflict || sameSimConflict
+                    ? 'border-red-400 bg-red-50/40 focus:border-red-600'
+                    : 'border-slate-300 focus:border-blue-600'
+                }`}
               />
+              {imei2Conflict && (
+                <p className="mt-1 text-[11px] font-medium text-red-700">
+                  {isAm
+                    ? `ቀድሞ ተመዝግቧል፡ ${products.find((p) => p.id === imei2Conflict.productId)?.name ?? 'ስልክ'} (${statusLabel(imei2Conflict.status).text})`
+                    : `Already registered: ${products.find((p) => p.id === imei2Conflict.productId)?.name ?? 'Device'} (${statusLabel(imei2Conflict.status).text})`}
+                </p>
+              )}
+              {sameSimConflict && !imei2Conflict && (
+                <p className="mt-1 text-[11px] font-medium text-red-700">
+                  {it.sameSimError}
+                </p>
+              )}
             </div>
 
             <div>
@@ -547,19 +634,22 @@ export const ImeiManagementPage: React.FC = () => {
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => {
                 setModalOpen(false);
                 setEditingUnit(null);
+                setErrorKey(null);
               }}
-              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700"
+              className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-medium text-slate-700 disabled:opacity-60"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              disabled={isSubmitting || (!editingUnit && hasLiveDuplicate)}
+              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {t.common.save}
+              {isSubmitting ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : t.common.save}
             </button>
           </div>
         </form>

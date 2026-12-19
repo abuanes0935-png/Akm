@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   Boxes,
   Building2,
@@ -97,6 +98,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     setLanguage,
     currentPage,
     setCurrentPage,
+    canGoBack,
+    goBack,
     activeUser,
     logout,
     branches,
@@ -238,7 +241,21 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top bar */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:gap-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            {canGoBack && (
+              <button
+                type="button"
+                onClick={() => {
+                  goBack();
+                  setMobileMenuOpen(false);
+                }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                aria-label={isAm ? 'ተመለስ' : 'Go back'}
+                title={isAm ? 'ተመለስ' : 'Go back'}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -280,8 +297,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               </select>
             </div>
 
-            {/* In-app PWA install trigger when browser supports native prompt or on iOS */}
-            <PWAInstallButton variant="header" />
+            {/* In-app PWA install trigger when browser supports native prompt or guided steps */}
+            <PWAInstallButton variant="header" showAlways />
 
             {/* Language toggle */}
             <div
@@ -315,6 +332,36 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             </div>
           </div>
         </header>
+
+        {/* Top mobile navigation bar (moved from bottom) */}
+        <nav
+          aria-label={isAm ? 'የላይኛው አሰሳ' : 'Mobile top navigation'}
+          className="sticky top-14 z-20 border-b border-slate-200 bg-white/98 backdrop-blur-xs lg:hidden"
+        >
+          <div className="grid grid-cols-5">
+            {bottomTabs.map(({ id, label, icon: Icon }) => {
+              const isActive =
+                id === 'more'
+                  ? mobileMenuOpen || !primaryTabIds.has(currentPage)
+                  : currentPage === id && !mobileMenuOpen;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => (id === 'more' ? setMobileMenuOpen(true) : handleNavigate(id))}
+                  className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 text-[10px] font-medium transition-colors ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-50/40 text-blue-600'
+                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 ${isActive ? 'text-blue-600' : 'text-slate-500'}`} />
+                  <span className="max-w-full truncate leading-tight">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
 
         <OfflineIndicator />
 
@@ -365,7 +412,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         )}
 
         {/* Viewport content */}
-        <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-28 sm:px-6 sm:py-6 lg:pb-8">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:pb-8">
           {inviteNotice && (
             <div
               className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
@@ -406,34 +453,6 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           )}
         </main>
       </div>
-
-      {/* Fixed mobile bottom navigation bar */}
-      <nav
-        aria-label={isAm ? 'የታችኛው አሰሳ' : 'Mobile bottom navigation'}
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/98 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs lg:hidden"
-      >
-        <div className="grid grid-cols-5">
-          {bottomTabs.map(({ id, label, icon: Icon }) => {
-            const isActive =
-              id === 'more'
-                ? mobileMenuOpen || !primaryTabIds.has(currentPage)
-                : currentPage === id && !mobileMenuOpen;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => (id === 'more' ? setMobileMenuOpen(true) : handleNavigate(id))}
-                className={`flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[10px] font-medium transition-colors ${
-                  isActive ? 'text-blue-600' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Icon className={`h-5 w-5 ${isActive ? 'text-blue-600' : 'text-slate-500'}`} />
-                <span className="max-w-full truncate leading-tight">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 };

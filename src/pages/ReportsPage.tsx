@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getImeiStatusLabel, getPaymentMethodLabel, translations } from '../i18n/translations';
+import type { Sale } from '../types/shop';
 import { formatCustomerName, formatDateShort, formatETB } from '../utils/formatters';
 import { PageHeader } from '../components/ui/PageHeader';
+import { ReceiptModal } from '../components/ui/ReceiptModal';
 
 type ReportTab = 'sales' | 'imei' | 'credit';
 
@@ -19,6 +21,7 @@ export const ReportsPage: React.FC = () => {
   const t = translations[language];
   const isAm = language === 'am';
   const [tab, setTab] = useState<ReportTab>('sales');
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
 
   const visibleSales = useMemo(
     () => sales.filter((s) => activeBranchId === 'all' || s.branchId === activeBranchId),
@@ -162,9 +165,18 @@ export const ReportsPage: React.FC = () => {
                       {formatETB(s.total, language)}
                     </p>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>{getPaymentMethodLabel(s.paymentMethod, language)}</span>
-                    <span>{formatDateShort(s.date, language)}</span>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>
+                      {getPaymentMethodLabel(s.paymentMethod, language)} · {formatDateShort(s.date, language)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReceiptSale(s)}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Printer className="h-3 w-3" />
+                      {isAm ? 'ደረሰኝ' : 'Receipt'}
+                    </button>
                   </div>
                 </div>
               ))}
@@ -226,7 +238,8 @@ export const ReportsPage: React.FC = () => {
                       <th className="px-4 py-3">{isAm ? 'ደንበኛ' : 'Customer'}</th>
                       <th className="px-4 py-3">{t.common.date}</th>
                       <th className="px-4 py-3">{isAm ? 'የክፍያ ዘዴ' : 'Method'}</th>
-                      <th className="px-5 py-3 text-right">{isAm ? 'ጠቅላላ' : 'Total'}</th>
+                      <th className="px-4 py-3 text-right">{isAm ? 'ጠቅላላ' : 'Total'}</th>
+                      <th className="px-5 py-3 text-right">{isAm ? 'ደረሰኝ' : 'Receipt'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -240,8 +253,18 @@ export const ReportsPage: React.FC = () => {
                         <td className="px-4 py-3 text-xs text-slate-600">
                           {getPaymentMethodLabel(s.paymentMethod, language)}
                         </td>
-                        <td className="px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
                           {formatETB(s.total, language)}
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setReceiptSale(s)}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            {isAm ? 'ደረሰኝ' : 'Receipt'}
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -311,6 +334,11 @@ export const ReportsPage: React.FC = () => {
           </div>
         </>
       )}
+
+      <ReceiptModal
+        receipt={receiptSale ? { kind: 'sale', sale: receiptSale } : null}
+        onClose={() => setReceiptSale(null)}
+      />
     </div>
   );
 };

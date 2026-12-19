@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Plus, ShoppingCart } from 'lucide-react';
 import { useShopStore } from '../context/ShopStoreContext';
 import { getPaymentMethodLabel, translations } from '../i18n/translations';
+import type { Sale } from '../types/shop';
 import {
   formatCompactETB,
   formatCustomerName,
@@ -12,6 +13,7 @@ import {
 } from '../utils/formatters';
 import { MetricCard } from '../components/ui/MetricCard';
 import { PageHeader } from '../components/ui/PageHeader';
+import { ReceiptModal } from '../components/ui/ReceiptModal';
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -31,6 +33,7 @@ export const DashboardPage: React.FC = () => {
   const t = translations[language];
   const d = t.dashboard;
   const isAm = language === 'am';
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
 
   const visibleProducts = useMemo(
     () => products.filter((p) => activeBranchId === 'all' || p.branchId === activeBranchId),
@@ -339,7 +342,12 @@ export const DashboardPage: React.FC = () => {
           <>
             <div className="divide-y divide-slate-100 md:hidden">
               {visibleSales.slice(0, 6).map((sale) => (
-                <div key={sale.id} className="space-y-1.5 px-4 py-3">
+                <button
+                  key={sale.id}
+                  type="button"
+                  onClick={() => setReceiptSale(sale)}
+                  className="block w-full space-y-1.5 px-4 py-3 text-left transition-colors hover:bg-slate-50"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-slate-900">
@@ -362,7 +370,7 @@ export const DashboardPage: React.FC = () => {
                       </span>
                     )}
                   </p>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -379,8 +387,12 @@ export const DashboardPage: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleSales.slice(0, 6).map((sale) => (
-                    <tr key={sale.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                    <tr
+                      key={sale.id}
+                      onClick={() => setReceiptSale(sale)}
+                      className="cursor-pointer hover:bg-slate-50/70"
+                    >
+                      <td className="px-5 py-3 font-mono text-xs font-medium text-blue-700 underline-offset-2 hover:underline whitespace-nowrap">
                         {sale.invoiceNumber}
                       </td>
                       <td className="px-5 py-3 text-slate-700">
@@ -409,6 +421,11 @@ export const DashboardPage: React.FC = () => {
           </>
         )}
       </section>
+
+      <ReceiptModal
+        receipt={receiptSale ? { kind: 'sale', sale: receiptSale } : null}
+        onClose={() => setReceiptSale(null)}
+      />
     </div>
   );
 };
