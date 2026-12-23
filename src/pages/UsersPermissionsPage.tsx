@@ -23,10 +23,28 @@ const ROLE_MATRIX: {
 ];
 
 async function copyTextSafely(text: string): Promise<boolean> {
+  const cleanText = text.trim();
+  if (!cleanText) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(cleanText);
       return true;
+    } catch {
+      // Fall through to legacy textarea copy for mobile WebViews and embedded frames
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = cleanText;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
     } catch {
       return false;
     }

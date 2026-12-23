@@ -106,6 +106,13 @@ export const DEMO_CATEGORIES: Category[] = [
     trackingType: 'quantity',
     description: 'Protective phone cases and covers',
   },
+  {
+    id: 'cat-electronics',
+    nameEn: 'Electronics',
+    nameAm: 'ኤሌክትሮኒክስ',
+    trackingType: 'quantity',
+    description: 'General electronics, gadgets, and accessories',
+  },
 ];
 
 export const DEMO_BRANDS: Brand[] = [

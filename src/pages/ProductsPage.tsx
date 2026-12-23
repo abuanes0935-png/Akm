@@ -326,35 +326,50 @@ export const ProductsPage: React.FC = () => {
       return;
     }
 
-    // Validate IMEI entries up front if creating a new smartphone with quantity > 0
-    if (!editingProduct && form.trackingType === 'imei' && imeiEntries.length > 0) {
+    // Validate only filled IMEI entries (IMEI is optional — blank rows are skipped)
+    const filledImeiEntries =
+      !editingProduct && form.trackingType === 'imei'
+        ? imeiEntries
+            .map((entry, idx) => ({
+              idx,
+              imei1: entry.imei1.trim(),
+              imei2: entry.imei2.trim(),
+            }))
+            .filter((entry) => entry.imei1.length > 0 || entry.imei2.length > 0)
+        : [];
+    const parsedInitialQty = Math.max(0, Number(form.stockQuantity) || 0);
+    const saveAsQuantityWithoutImei =
+      !editingProduct &&
+      form.trackingType === 'imei' &&
+      parsedInitialQty > 0 &&
+      filledImeiEntries.length === 0;
+    const effectiveTrackingType: TrackingType = saveAsQuantityWithoutImei
+      ? 'quantity'
+      : form.trackingType;
+
+    if (filledImeiEntries.length > 0) {
       const batchImeis = new Set<string>();
-      for (let i = 0; i < imeiEntries.length; i++) {
-        const { imei1, imei2 } = imeiEntries[i];
-        if (!isValidImei(imei1)) {
-          setFormError(
-            language === 'am'
-              ? `${pt.unitLabel} #${i + 1}: ${it.invalidFormatError}`
-              : `${pt.unitLabel} #${i + 1}: ${it.invalidFormatError}`
-          );
+      for (const { idx, imei1, imei2 } of filledImeiEntries) {
+        if (!imei1 || !isValidImei(imei1)) {
+          setFormError(`${pt.unitLabel} #${idx + 1}: ${it.invalidFormatError}`);
           return;
         }
         if (imei2 && !isValidImei(imei2)) {
-          setFormError(`${pt.unitLabel} #${i + 1}: ${it.invalidFormatError}`);
+          setFormError(`${pt.unitLabel} #${idx + 1}: ${it.invalidFormatError}`);
           return;
         }
         if (imei2 && imei1 === imei2) {
-          setFormError(`${pt.unitLabel} #${i + 1}: ${it.sameSimError}`);
+          setFormError(`${pt.unitLabel} #${idx + 1}: ${it.sameSimError}`);
           return;
         }
         if (batchImeis.has(imei1) || isDuplicateImei(imei1)) {
-          setFormError(`${pt.unitLabel} #${i + 1}: ${it.duplicateError}`);
+          setFormError(`${pt.unitLabel} #${idx + 1}: ${it.duplicateError}`);
           return;
         }
         batchImeis.add(imei1);
         if (imei2) {
           if (batchImeis.has(imei2) || isDuplicateImei(imei2)) {
-            setFormError(`${pt.unitLabel} #${i + 1}: ${it.duplicateError}`);
+            setFormError(`${pt.unitLabel} #${idx + 1}: ${it.duplicateError}`);
             return;
           }
           batchImeis.add(imei2);
@@ -472,12 +487,12 @@ export const ProductsPage: React.FC = () => {
         storage: form.trackingType === 'imei' ? form.storage : '-',
         purchasePrice: Number(form.purchasePrice) || 0,
         sellingPrice: Number(form.sellingPrice) || 0,
-        barcode: form.barcode,
+        barcode: form.barcode.trim(),
         imageUrl: form.imageUrl,
-        trackingType: form.trackingType,
-        stockQuantity: form.trackingType === 'quantity' ? Math.max(0, Number(form.stockQuantity) || 0) : 0,
+        trackingType: effectiveTrackingType,
+        stockQuantity: effectiveTrackingType === 'quantity' ? parsedInitialQty : 0,
         lowStockThreshold: Number(form.lowStockThreshold) || 2,
-        dualSim: form.trackingType === 'imei' ? form.dualSim : false,
+        dualSim: effectiveTrackingType === 'imei' ? form.dualSim : false,
       });
 
       if (!res.ok || !res.product) {
@@ -485,9 +500,9 @@ export const ProductsPage: React.FC = () => {
         return;
       }
 
-      // Register IMEI units if smartphone quantity > 0
-      if (form.trackingType === 'imei' && imeiEntries.length > 0) {
-        for (const entry of imeiEntries) {
+      // Register only the IMEI entries the user chose to fill in
+      if (effectiveTrackingType === 'imei' && filledImeiEntries.length > 0) {
+        for (const entry of filledImeiEntries) {
           const imeiRes = await registerImeiUnit({
             productId: res.product.id,
             branchId: resolvedBranchId,
@@ -948,7 +963,7 @@ export const ProductsPage: React.FC = () => {
                 type="text"
                 value={form.barcode}
                 onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                placeholder="880609551200"
+                placeholder={isAm ? 'አማራጭ (ባዶ መተው ይችላሉ)' : 'Optional (leave blank if none)'}
                 className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1178,8 +1193,13 @@ export const ProductsPage: React.FC = () => {
               <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 sm:col-span-2">
                 <p className="text-xs font-semibold text-slate-800">
                   {language === 'am'
-                    ? `የእያንዳንዱ ስልክ IMEI ቁጥር (${imeiEntries.length} ${pt.unitLabel})`
-                    : `Device IMEI Numbers (${imeiEntries.length} ${pt.unitLabel})`}
+                    ? `የእያንዳንዱ ስልክ IMEI ቁጥር (${imeiEntries.length} ${pt.unitLabel} · አማራጭ)`
+                    : `Device IMEI Numbers (${imeiEntries.length} ${pt.unitLabel} · Optional)`}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {language === 'am'
+                    ? 'IMEI ባዶ ከተዉት ስልኩ በብዛት ተመዝግቦ ወዲያውኑ መሸጥ ይችላል። ካስገቡ ግን ባለ 15-አሃዝ እና ያልተደገመ መሆን አለበት።'
+                    : 'Leave blank to save stock by quantity and sell immediately. If entered, each IMEI must be 15 unique digits.'}
                 </p>
                 <div className="max-h-52 space-y-2.5 overflow-y-auto pr-1">
                   {imeiEntries.map((entry, idx) => (
@@ -1189,16 +1209,18 @@ export const ProductsPage: React.FC = () => {
                     >
                       <div>
                         <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                          {pt.unitLabel} #{idx + 1} · {it.imei1Label}
+                          {pt.unitLabel} #{idx + 1} · {it.imei1Label}{' '}
+                          <span className="font-normal text-slate-400">
+                            ({isAm ? 'አማራጭ' : 'Optional'})
+                          </span>
                         </label>
                         <input
-                          required
                           type="text"
                           inputMode="numeric"
                           maxLength={15}
                           value={entry.imei1}
                           onChange={(e) => handleImeiEntryChange(idx, 'imei1', e.target.value)}
-                          placeholder="356789112345678"
+                          placeholder={isAm ? 'አማራጭ (15 አሃዝ)' : 'Optional (15 digits)'}
                           className="min-h-[36px] w-full rounded-md border border-slate-300 px-2.5 font-mono text-xs focus:border-blue-600 focus:outline-none"
                         />
                       </div>

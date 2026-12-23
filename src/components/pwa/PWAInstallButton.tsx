@@ -19,7 +19,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const { isInstallable, isInstalled, isIOS, isAndroid, isPreviewHost, isInIframe, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const currentUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
+  const currentUrl = (() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return new URL('/', window.location.origin).toString();
+    } catch {
+      return '';
+    }
+  })();
 
   useEffect(() => {
     if (!showGuide) return;
@@ -312,15 +319,20 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             )}
 
             {!isInIframe && currentUrl && (
-              <div className="mt-4 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyUrl()}
-                  className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
-                >
-                  {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedUrl ? (isAm ? 'ተቀድቷል' : 'Copied') : isAm ? 'ሊንክ ቅዳ' : 'Copy Link'}</span>
-                </button>
+              <div className="mt-4 space-y-2">
+                <code className="block select-all truncate rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
+                  {currentUrl}
+                </code>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl()}
+                    className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
+                  >
+                    {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedUrl ? (isAm ? 'ተቀድቷል' : 'Copied') : isAm ? 'ሊንክ ቅዳ' : 'Copy Link'}</span>
+                  </button>
+                </div>
               </div>
             )}
 

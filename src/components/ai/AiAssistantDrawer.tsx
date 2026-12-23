@@ -70,7 +70,7 @@ const DEFAULT_TTS_SAMPLE_RATE = 24000;
 const FADE_IN_SAMPLES = 48;
 const UNDERRUN_FADE_SAMPLES = 16;
 const INITIAL_JITTER_BUFFER_SEC = 0.08;
-const CHAT_IDLE_TIMEOUT_MS = 16_000;
+const CHAT_IDLE_TIMEOUT_MS = 22_000;
 const TTS_IDLE_TIMEOUT_MS = 18_000;
 const TTS_UNARY_TIMEOUT_MS = 18_000;
 const AUDIO_RESUME_TIMEOUT_MS = 600;
@@ -1842,11 +1842,29 @@ export const AiAssistantDrawer: React.FC = () => {
       shopContext: chatShopContext,
     });
 
-    const formatChatError = (code?: string) => {
-      if (code === 'AI_QUOTA_EXCEEDED') {
+    const formatChatError = (code?: string, status?: number) => {
+      if (code === 'AI_NOT_CONFIGURED' || status === 503) {
+        return isAm
+          ? 'የረዳቱ ሰርቨር ቁልፍ (AI configuration) በዚህ የታተመ አፕ ላይ ገና አልተዘጋጀም።'
+          : 'The assistant AI key is not configured on this published server yet.';
+      }
+      if (code === 'AI_QUOTA_EXCEEDED' || status === 429) {
         return isAm
           ? 'የረዳቱ ጊዜያዊ የጥያቄ ገደብ ተሞልቷል። እባክዎ ትንሽ ቆይተው ይሞክሩ።'
           : 'The assistant is temporarily rate-limited. Please try again in a moment.';
+      }
+      if (code === 'REQUEST_TIMEOUT' || status === 504) {
+        return isAm
+          ? 'ረዳቱ ምላሽ ለመስጠት ጊዜ ወሰደ። እባክዎ እንደገና ይሞክሩ።'
+          : 'The assistant took too long to respond. Please try again.';
+      }
+      if (code === 'FORBIDDEN_ORIGIN' || status === 403) {
+        return isAm
+          ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
+          : 'Your session was refreshed. Please reload the page once.';
+      }
+      if (typeof status === 'number' && status >= 400) {
+        return `${t.ai.errorFallback} (HTTP ${status})`;
       }
       return t.ai.errorFallback;
     };
@@ -1923,8 +1941,10 @@ export const AiAssistantDrawer: React.FC = () => {
       };
       if (fallbackRes.ok && data.reply) {
         deliverAssistantReply(data.reply);
+      } else if (fallbackRes.status === 503 || data.error === 'AI_NOT_CONFIGURED') {
+        upsertReply(formatChatError('AI_NOT_CONFIGURED', fallbackRes.status));
       } else if (fallbackRes.status === 429) {
-        upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
+        upsertReply(formatChatError('AI_QUOTA_EXCEEDED', fallbackRes.status));
       } else if (fallbackRes.status === 403 && data.error === 'FORBIDDEN_ORIGIN') {
         setVoiceErrorNeedsReload(true);
         setVoiceError(
@@ -1932,7 +1952,7 @@ export const AiAssistantDrawer: React.FC = () => {
             ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
             : 'Your session was refreshed. Reload the page once to reconnect.'
         );
-        upsertReply(formatChatError());
+        upsertReply(formatChatError('FORBIDDEN_ORIGIN', fallbackRes.status));
       } else {
         const localReply = buildLocalLiveReply(trimmed);
         if (localReply !== buildPublicMobileShopReply(trimmed)) {
@@ -1940,7 +1960,7 @@ export const AiAssistantDrawer: React.FC = () => {
             `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
           );
         } else {
-          upsertReply(formatChatError(data.error));
+          upsertReply(formatChatError(data.error, fallbackRes.status));
         }
       }
     };
@@ -1968,8 +1988,22 @@ export const AiAssistantDrawer: React.FC = () => {
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
       if (!response.ok || !response.body) {
+        if (response.status === 503) {
+          upsertReply(formatChatError('AI_NOT_CONFIGURED', response.status));
+          return;
+        }
         if (response.status === 429) {
-          upsertReply(formatChatError('AI_QUOTA_EXCEEDED'));
+          upsertReply(formatChatError('AI_QUOTA_EXCEEDED', response.status));
+          return;
+        }
+        if (response.status === 403) {
+          setVoiceErrorNeedsReload(true);
+          setVoiceError(
+            isAm
+              ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
+              : 'Your session was refreshed. Reload the page once to reconnect.'
+          );
+          upsertReply(formatChatError('FORBIDDEN_ORIGIN', response.status));
           return;
         }
         await tryUnaryFallback();

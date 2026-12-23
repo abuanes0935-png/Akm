@@ -57,6 +57,13 @@ const STANDARD_CATEGORY_PRESETS: {
     description: 'Replacement smartphone batteries',
     matchTerms: ['battery', 'batteries', 'ባትሪ'],
   },
+  {
+    nameEn: 'Electronics',
+    nameAm: 'ኤሌክትሮኒክስ',
+    trackingType: 'quantity',
+    description: 'General electronics, gadgets, and accessories',
+    matchTerms: ['electronic', 'electronics', 'ኤሌክትሮኒክስ'],
+  },
 ];
 
 export const CategoriesPage: React.FC = () => {

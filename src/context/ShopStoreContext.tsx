@@ -1296,12 +1296,15 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const getStaffInviteUrl = (inviteCode: string): string => {
-    if (typeof window === 'undefined') return `?invite=${encodeURIComponent(inviteCode)}`;
-    const url = new URL(window.location.href);
-    url.search = '';
-    url.hash = '';
-    url.searchParams.set('invite', inviteCode);
-    return url.toString();
+    const cleanCode = inviteCode.trim();
+    if (typeof window === 'undefined') return `/?invite=${encodeURIComponent(cleanCode)}`;
+    try {
+      const url = new URL('/', window.location.origin);
+      url.searchParams.set('invite', cleanCode);
+      return url.toString();
+    } catch {
+      return `/?invite=${encodeURIComponent(cleanCode)}`;
+    }
   };
 
   const clearInviteNotice = () => setInviteNotice(null);

@@ -483,8 +483,8 @@ export const ImeiManagementPage: React.FC = () => {
         title={editingUnit ? (isAm ? 'IMEI አስተካክል' : `${t.common.edit} IMEI`) : it.registerImei}
         subtitle={
           isAm
-            ? 'ሲስተሙ ባለ 15 አሃዝ IMEI ቅርጸት ያረጋግጣል እንዲሁም የተደገመ IMEI 1 ወይም IMEI 2 ይከለክላል።'
-            : 'System enforces 15-digit format and blocks duplicate IMEI 1 or IMEI 2 values.'
+            ? 'ይህ ገጽ አማራጭ ነው — በግል IMEI መከታተል ሲፈልጉ ብቻ ይመዝግቡ። ሲስተሙ ባለ 15 አሃዝ IMEI ያረጋግጣል እንዲሁም የተደገመ ይከለክላል።'
+            : 'Optional — use this when tracking individual serial numbers. System enforces 15 digits and blocks duplicate IMEIs.'
         }
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">

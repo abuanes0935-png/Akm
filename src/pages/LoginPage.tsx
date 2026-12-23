@@ -33,11 +33,33 @@ export const LoginPage: React.FC = () => {
   const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
   const handleCopyHost = async () => {
-    if (!currentHost) return;
-    try {
-      await navigator.clipboard.writeText(currentHost);
+    const cleanHost = currentHost.trim();
+    if (!cleanHost) return;
+    const markCopied = () => {
       setCopiedHost(true);
       setTimeout(() => setCopiedHost(false), 2000);
+    };
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanHost);
+        markCopied();
+        return;
+      }
+    } catch {
+      // Fall through to legacy copy path
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = cleanHost;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) markCopied();
+      else setCopiedHost(false);
     } catch {
       setCopiedHost(false);
     }

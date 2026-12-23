@@ -394,6 +394,13 @@ export async function initializeStarterWorkspace(
         trackingType: 'quantity',
         description: 'Replacement smartphone batteries',
       },
+      {
+        id: `cat-electronics-${suffix}`,
+        nameEn: 'Electronics',
+        nameAm: 'ኤሌክትሮኒክስ',
+        trackingType: 'quantity',
+        description: 'General electronics, gadgets, and accessories',
+      },
     ];
     starterCats.forEach((cat) => {
       batch.set(doc(db, 'categories', cat.id), {

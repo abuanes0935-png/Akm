@@ -560,7 +560,7 @@ async function startServer() {
 
   app.post('/api/ai/chat/stream', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!ai) {
-      res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      res.status(503).json({ error: 'AI_NOT_CONFIGURED' });
       return;
     }
 
@@ -593,7 +593,7 @@ async function startServer() {
 
     const timer = setTimeout(() => {
       abortController.abort();
-    }, 12_000);
+    }, 18_000);
 
     try {
       const stream = await ai.interactions.create(
@@ -605,7 +605,7 @@ async function startServer() {
           stream: true,
           store: false,
         },
-        { maxRetries: 0, timeout: 11_000, signal: abortController.signal }
+        { maxRetries: 0, timeout: 16_000, signal: abortController.signal }
       );
 
       let emitted = 0;
@@ -642,9 +642,7 @@ async function startServer() {
 
   app.post('/api/ai/chat', sameOriginMiddleware, rateLimitMiddleware, async (req: Request, res: Response) => {
     if (!ai) {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server.',
-      });
+      res.status(503).json({ error: 'AI_NOT_CONFIGURED' });
       return;
     }
 
@@ -663,7 +661,7 @@ async function startServer() {
           generation_config: { thinking_level: 'minimal' },
           store: false,
         },
-        { maxRetries: 0, timeout: 12_000 }
+        { maxRetries: 0, timeout: 18_000 }
       );
 
       const reply = interaction.output_text?.trim();
@@ -1096,7 +1094,9 @@ async function startServer() {
 
   const port = Number(process.env.PORT) || 3000;
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`Server started on port ${port}.`);
+    console.log(
+      `Server started on port ${port} (mode=${process.env.NODE_ENV || 'development'}, aiConfigured=${Boolean(ai)}).`
+    );
   });
 }
 
