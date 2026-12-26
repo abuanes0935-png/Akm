@@ -838,10 +838,12 @@ export const AiAssistantDrawer: React.FC = () => {
       }
 
       if (reason === 'no_backend') {
+        const hostLabel = typeof window !== 'undefined' ? window.location.host : '';
+        const hostSuffix = hostLabel ? ` [${hostLabel}]` : '';
         setVoiceError(
           isAm
-            ? 'ይህ የታተመ አድራሻ የAI ድምጽ ሰርቨርን (/api/ai/tts) አላስነሳም (404)። ሙሉው backend ሰርቨር መስራቱን ያረጋግጡ።'
-            : 'The AI voice server (/api/ai/tts) is not running on this host (404).'
+            ? `ይህ የታተመ አድራሻ${hostSuffix} የAI ድምጽ ሰርቨርን (/api/ai/tts) አላስነሳም (404)። ሙሉው backend ሰርቨር መስራቱን ያረጋግጡ።`
+            : `The AI voice server (/api/ai/tts) is not running on this host${hostSuffix} (404).`
         );
       } else if (reason === 'session') {
         setVoiceError(
@@ -914,18 +916,16 @@ export const AiAssistantDrawer: React.FC = () => {
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.redirected && res.url.includes('__cookie_check')) {
+          handleTtsUnavailable(msgId, text, token, 'session', 'cookie-redirect');
+          return;
+        }
         if (res.status === 404) {
           handleTtsUnavailable(msgId, text, token, 'no_backend');
           return;
         }
-        if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(
-            msgId,
-            text,
-            token,
-            'session',
-            res.url.includes('__cookie_check') ? 'cookie-redirect' : `html-${res.status}`
-          );
+        if (contentType.includes('text/html')) {
+          handleTtsUnavailable(msgId, text, token, 'session', `html-${res.status}`);
           return;
         }
 
@@ -1059,18 +1059,20 @@ export const AiAssistantDrawer: React.FC = () => {
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        if (res.status === 404) {
-          handleTtsUnavailable(msgId, trimmed, token, 'no_backend');
+        if (res.redirected && res.url.includes('__cookie_check')) {
+          handleTtsUnavailable(msgId, trimmed, token, 'session', 'cookie-redirect');
           return;
         }
-        if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(
-            msgId,
-            trimmed,
-            token,
-            'session',
-            res.url.includes('__cookie_check') ? 'cookie-redirect' : `html-${res.status}`
-          );
+        if (res.status === 404) {
+          if (ttsTimer !== null) {
+            window.clearTimeout(ttsTimer);
+            ttsTimer = null;
+          }
+          await playUnaryTts(msgId, cacheKey, trimmed, token);
+          return;
+        }
+        if (contentType.includes('text/html')) {
+          handleTtsUnavailable(msgId, trimmed, token, 'session', `html-${res.status}`);
           return;
         }
 
@@ -1953,6 +1955,16 @@ export const AiAssistantDrawer: React.FC = () => {
       });
       if (controller.signal.aborted) return;
       const fallbackCt = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+      if (fallbackRes.redirected && fallbackRes.url.includes('__cookie_check')) {
+        setVoiceErrorNeedsReload(true);
+        setVoiceError(
+          isAm
+            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ እባክዎ ገጹን አንዴ ያድሱት።'
+            : 'Your session was refreshed. Reload the page once to reconnect.'
+        );
+        upsertReply(formatChatError());
+        return;
+      }
       if (fallbackRes.status === 404) {
         const localReply = buildLocalLiveReply(trimmed);
         if (localReply !== buildPublicMobileShopReply(trimmed)) {
@@ -1960,18 +1972,17 @@ export const AiAssistantDrawer: React.FC = () => {
             `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
           );
         } else {
+          const hostLabel = typeof window !== 'undefined' ? window.location.host : '';
+          const hostSuffix = hostLabel ? ` [${hostLabel}]` : '';
           upsertReply(
             isAm
-              ? 'ይህ አድራሻ የAI ሰርቨርን (/api/ai/chat) አላስነሳም (404)።'
-              : 'The AI assistant server (/api/ai/chat) is not running on this host (404).'
+              ? `ይህ አድራሻ${hostSuffix} የAI ሰርቨርን (/api/ai/chat) አላስነሳም (404)።`
+              : `The AI assistant server (/api/ai/chat) is not running on this host${hostSuffix} (404).`
           );
         }
         return;
       }
-      if (
-        fallbackCt.includes('text/html') ||
-        (fallbackRes.redirected && fallbackRes.url.includes('__cookie_check'))
-      ) {
+      if (fallbackCt.includes('text/html')) {
         setVoiceErrorNeedsReload(true);
         setVoiceError(
           isAm

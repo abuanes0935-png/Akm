@@ -1,0 +1,9 @@
+node_modules
+dist
+dev-dist
+server.js
+.git
+.env
+.env.*
+!.env.example
+.aistudio
