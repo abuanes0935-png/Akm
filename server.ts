@@ -1049,7 +1049,12 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = path.resolve(__dirname, 'dist');
+  const shouldServeDist =
+    process.env.NODE_ENV === 'production' ||
+    (fs.existsSync(distDir) && process.env.NODE_ENV !== 'development');
+
+  if (!shouldServeDist) {
     app.get('/sw.js', (_req: Request, res: Response) => {
       res.status(404).end();
     });
@@ -1064,7 +1069,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(
         express.static(distDir, {
