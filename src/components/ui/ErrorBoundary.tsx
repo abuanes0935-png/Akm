@@ -35,25 +35,33 @@ export class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       const am = isAmharic();
       return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center">
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-red-50 text-red-700">
+        <div className="flex min-h-dvh items-center justify-center bg-[#0A162E] p-6">
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0F172A] p-6 text-center text-white">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-red-500/15 text-red-400">
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <h1 className="mt-4 font-display text-lg font-semibold text-slate-900">
+            <h1 className="mt-4 font-display text-lg font-semibold text-white">
               {am ? 'የአፕሊኬሽን ስህተት' : 'Application Error'}
             </h1>
-            <p className="mt-2 break-words text-xs text-slate-600">
+            <p className="mt-2 break-words text-xs text-slate-300">
               {this.state.message ||
                 (am ? 'ያልተጠበቀ ስህተት ተከስቷል።' : 'An unexpected error occurred.')}
             </p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="mt-5 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+              onClick={() => {
+                const reset = (window as Window & { __abResetAndReload?: () => Promise<void> })
+                  .__abResetAndReload;
+                if (typeof reset === 'function') {
+                  void reset();
+                } else {
+                  window.location.reload();
+                }
+              }}
+              className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
             >
               <RotateCcw className="h-4 w-4" />
-              {am ? 'ገጹን ዳግም አስጀምር' : 'Reload Application'}
+              {am ? 'ገጹን ዳግም አስጀምር' : 'Clear Cache & Reload'}
             </button>
           </div>
         </div>

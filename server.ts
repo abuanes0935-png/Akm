@@ -539,6 +539,7 @@ async function startServer() {
     theme_color: '#0A162E',
     background_color: '#0A162E',
     display: 'standalone',
+    display_override: ['standalone', 'minimal-ui'],
     orientation: 'portrait-primary',
     lang: 'en',
     start_url: '/',
@@ -1074,7 +1075,7 @@ async function startServer() {
               filePath.endsWith('registerSW.js') ||
               filePath.endsWith('index.html')
             ) {
-              res.setHeader('Cache-Control', 'no-cache');
+              res.setHeader('Cache-Control', 'no-cache, must-revalidate');
             }
             if (filePath.endsWith('.webmanifest')) {
               res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
@@ -1086,7 +1087,7 @@ async function startServer() {
         res.status(404).json({ error: 'API route not found.' });
       });
       app.get('*', (_req: Request, res: Response) => {
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

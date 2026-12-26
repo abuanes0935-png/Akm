@@ -104,6 +104,10 @@ const PageRouter: React.FC = () => {
 };
 
 export default function App() {
+  React.useEffect(() => {
+    (window as Window & { __abAppMounted?: boolean }).__abAppMounted = true;
+  }, []);
+
   return (
     <ErrorBoundary>
       <ShopStoreProvider>

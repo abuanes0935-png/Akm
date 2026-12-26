@@ -80,6 +80,10 @@ export default defineConfig(() => {
             }
           );
 
+          html = html
+            .replace(/href="\.\/manifest\.webmanifest"/gi, 'href="/manifest.webmanifest"')
+            .replace(/href="\.\/apple-touch-icon\.png"/gi, 'href="/apple-touch-icon.png"');
+
           if (inlinedJs) {
             html = html.replace('</body>', () => `<script type="module">${inlinedJs}</script></body>`);
           }
@@ -171,7 +175,7 @@ export default defineConfig(() => {
                 !url.pathname.startsWith('/__'),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'ab-pages-v2',
+                cacheName: 'ab-pages-v3',
                 networkTimeoutSeconds: 8,
                 cacheableResponse: {
                   statuses: [200],
@@ -243,9 +247,13 @@ export default defineConfig(() => {
             const swPath = path.resolve(__dirname, 'dist', 'sw.js');
             if (!fs.existsSync(swPath)) return;
             const original = fs.readFileSync(swPath, 'utf8');
+            // Match both minified ({url:"manifest.webmanifest",revision:"..."})
+            // and pretty-printed ({\n  "url": "manifest.webmanifest",\n  "revision": "..."\n}) entries.
+            const entryPattern =
+              /\{\s*["']?url["']?\s*:\s*["'](?:manifest\.webmanifest|index\.html)["']\s*,\s*["']?revision["']?\s*:\s*["'][^"']*["']\s*\}/g;
             const updated = original
-              .replace(/,\s*\{url:"manifest\.webmanifest",revision:"[^"]*"\}/g, '')
-              .replace(/\{url:"manifest\.webmanifest",revision:"[^"]*"\}\s*,?/g, '');
+              .replace(new RegExp(`,\\s*${entryPattern.source}`, 'g'), '')
+              .replace(new RegExp(`${entryPattern.source}\\s*,?`, 'g'), '');
             if (updated !== original) {
               fs.writeFileSync(swPath, updated, 'utf8');
             }

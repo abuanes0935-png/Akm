@@ -45,7 +45,6 @@ const pwaWindow = window as Window & {
   __abAppMounted?: boolean;
 };
 
-pwaWindow.__abAppMounted = true;
 try {
   sessionStorage.removeItem('ab_boot_retry');
 } catch {
@@ -86,26 +85,39 @@ if ('serviceWorker' in navigator) {
       const swUrl = isDev ? '/dev-sw.js?dev-sw' : '/sw.js';
       const swScope = '/';
 
-      // Purge any legacy precached index.html so auth-gated proxies never stall on a stale HTML shell.
+      // Purge legacy precached HTML/manifest and older navigation caches so phones recover from stale white shells.
       if ('caches' in window) {
         const cacheNames = await caches.keys().catch(() => []);
         await Promise.all(
-          cacheNames
-            .filter((name) => name.includes('workbox-precache'))
-            .map(async (name) => {
+          cacheNames.map(async (name) => {
+            if (name === 'ab-pages-v1' || name === 'ab-pages-v2') {
+              await caches.delete(name);
+              return;
+            }
+            if (name.includes('workbox-precache') || name.startsWith('ab-pages-')) {
               const cache = await caches.open(name);
               const keys = await cache.keys();
               await Promise.all(
                 keys
-                  .filter(
-                    (req) =>
+                  .filter((req) => {
+                    const pathname = (() => {
+                      try {
+                        return new URL(req.url).pathname;
+                      } catch {
+                        return '';
+                      }
+                    })();
+                    return (
                       req.url.includes('index.html') ||
                       req.url.includes('manifest.webmanifest') ||
-                      new URL(req.url).pathname === '/'
-                  )
+                      req.url.includes('__cookie_check') ||
+                      pathname === '/'
+                    );
+                  })
                   .map((req) => cache.delete(req))
               );
-            })
+            }
+          })
         );
       }
 
