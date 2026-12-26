@@ -275,15 +275,24 @@ function sameOriginMiddleware(req: Request, res: Response, next: NextFunction): 
         next();
         return;
       }
+      console.warn(
+        `[origin-check] blocked path=${req.path} origin=${originHost} host=${String(req.headers.host || '')} xfwd=${String(req.headers['x-forwarded-host'] || '')} sfs=${secFetchSite}`
+      );
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
       return;
     } catch {
+      console.warn(
+        `[origin-check] invalid origin path=${req.path} host=${String(req.headers.host || '')} sfs=${secFetchSite}`
+      );
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
       return;
     }
   }
 
   if (secFetchSite === 'cross-site') {
+    console.warn(
+      `[origin-check] blocked cross-site no-origin path=${req.path} host=${String(req.headers.host || '')} xfwd=${String(req.headers['x-forwarded-host'] || '')}`
+    );
     res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
     return;
   }

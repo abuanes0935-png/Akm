@@ -813,6 +813,7 @@ export const AiAssistantDrawer: React.FC = () => {
     ) => {
       if (playbackTokenRef.current !== token) return;
       setVoiceErrorNeedsReload(reason === 'session');
+      const tag = retryAfter ? ` (${retryAfter})` : '';
       const fallbackNotice =
         reason === 'quota'
           ? isAm
@@ -824,8 +825,8 @@ export const AiAssistantDrawer: React.FC = () => {
             : 'Offline — playing with your device voice.'
           : reason === 'session'
           ? isAm
-            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል። ለጊዜው በመሣሪያዎ ድምጽ እየተነበበ ነው — ዋናውን ድምጽ ለመመለስ "አድስ" ይጫኑ።'
-            : 'Session refreshed. Playing with your device voice for now — tap Reload to restore AI voice.'
+            ? `የመግቢያ ክፍለ ጊዜዎ ታድሷል${tag}። ለጊዜው በመሣሪያዎ ድምጽ እየተነበበ ነው — ዋናውን ድምጽ ለመመለስ "አድስ" ይጫኑ።`
+            : `Session refreshed${tag}. Playing with your device voice for now — tap Reload to restore AI voice.`
           : undefined;
 
       if (reason !== 'auth' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
@@ -833,7 +834,6 @@ export const AiAssistantDrawer: React.FC = () => {
       }
 
       if (reason === 'session') {
-        const tag = retryAfter ? ` (${retryAfter})` : '';
         setVoiceError(
           isAm
             ? `የመግቢያ ክፍለ ጊዜዎ ታድሷል${tag}፤ ድምጹ እንዲሰራ እባክዎ ከጎን ያለውን "አድስ" ቁልፍ ይጫኑ።`
@@ -905,7 +905,13 @@ export const AiAssistantDrawer: React.FC = () => {
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(msgId, text, token, 'session', 'cookie');
+          handleTtsUnavailable(
+            msgId,
+            text,
+            token,
+            'session',
+            res.url.includes('__cookie_check') ? 'cookie-redirect' : `html-${res.status}`
+          );
           return;
         }
 
@@ -920,7 +926,7 @@ export const AiAssistantDrawer: React.FC = () => {
           if (res.status === 429) {
             handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
           } else if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
-            handleTtsUnavailable(msgId, text, token, 'session', '403');
+            handleTtsUnavailable(msgId, text, token, 'session', '403-origin');
           } else if (res.status === 401 || res.status === 403) {
             handleTtsUnavailable(msgId, text, token, 'auth');
           } else if (res.status === 400) {
@@ -1040,7 +1046,13 @@ export const AiAssistantDrawer: React.FC = () => {
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(msgId, trimmed, token, 'session', 'cookie');
+          handleTtsUnavailable(
+            msgId,
+            trimmed,
+            token,
+            'session',
+            res.url.includes('__cookie_check') ? 'cookie-redirect' : `html-${res.status}`
+          );
           return;
         }
 
@@ -1060,7 +1072,7 @@ export const AiAssistantDrawer: React.FC = () => {
             return;
           }
           if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
-            handleTtsUnavailable(msgId, trimmed, token, 'session', '403');
+            handleTtsUnavailable(msgId, trimmed, token, 'session', '403-origin');
             return;
           }
           if (res.status === 401 || res.status === 403) {
