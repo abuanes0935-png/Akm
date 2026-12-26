@@ -822,17 +822,22 @@ export const AiAssistantDrawer: React.FC = () => {
           ? isAm
             ? 'ከመስመር ውጭ ስለሆኑ በመሣሪያዎ ድምጽ እየተነበበ ነው።'
             : 'Offline — playing with your device voice.'
+          : reason === 'session'
+          ? isAm
+            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል። ለጊዜው በመሣሪያዎ ድምጽ እየተነበበ ነው — ዋናውን ድምጽ ለመመለስ "አድስ" ይጫኑ።'
+            : 'Session refreshed. Playing with your device voice for now — tap Reload to restore AI voice.'
           : undefined;
 
-      if (reason !== 'auth' && reason !== 'session' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
+      if (reason !== 'auth' && speakWithBrowserVoice(msgId, text, token, fallbackNotice)) {
         return;
       }
 
       if (reason === 'session') {
+        const tag = retryAfter ? ` (${retryAfter})` : '';
         setVoiceError(
           isAm
-            ? 'የመግቢያ ክፍለ ጊዜዎ ታድሷል፤ ድምጹ እንዲሰራ እባክዎ ገጹን አንዴ ያድሱት።'
-            : 'Your session was refreshed. Reload the page once to re-enable voice.'
+            ? `የመግቢያ ክፍለ ጊዜዎ ታድሷል${tag}፤ ድምጹ እንዲሰራ እባክዎ ከጎን ያለውን "አድስ" ቁልፍ ይጫኑ።`
+            : `Your session was refreshed${tag}. Tap Reload once to restore voice.`
         );
       } else if (reason === 'quota') {
         const retryNote = retryAfter ? ` (${retryAfter})` : '';
@@ -885,7 +890,7 @@ export const AiAssistantDrawer: React.FC = () => {
       try {
         const res = await fetch('/api/ai/tts', {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text, language }),
           signal: controller.signal,
@@ -900,7 +905,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(msgId, text, token, 'session');
+          handleTtsUnavailable(msgId, text, token, 'session', 'cookie');
           return;
         }
 
@@ -915,7 +920,7 @@ export const AiAssistantDrawer: React.FC = () => {
           if (res.status === 429) {
             handleTtsUnavailable(msgId, text, token, 'quota', errPayload.retryAfter);
           } else if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
-            handleTtsUnavailable(msgId, text, token, 'session');
+            handleTtsUnavailable(msgId, text, token, 'session', '403');
           } else if (res.status === 401 || res.status === 403) {
             handleTtsUnavailable(msgId, text, token, 'auth');
           } else if (res.status === 400) {
@@ -1020,7 +1025,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
         const res = await fetch('/api/ai/tts/stream', {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: trimmed, language }),
           signal: controller.signal,
@@ -1035,7 +1040,7 @@ export const AiAssistantDrawer: React.FC = () => {
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
-          handleTtsUnavailable(msgId, trimmed, token, 'session');
+          handleTtsUnavailable(msgId, trimmed, token, 'session', 'cookie');
           return;
         }
 
@@ -1055,7 +1060,7 @@ export const AiAssistantDrawer: React.FC = () => {
             return;
           }
           if (res.status === 403 && errPayload.error === 'FORBIDDEN_ORIGIN') {
-            handleTtsUnavailable(msgId, trimmed, token, 'session');
+            handleTtsUnavailable(msgId, trimmed, token, 'session', '403');
             return;
           }
           if (res.status === 401 || res.status === 403) {
@@ -1911,7 +1916,7 @@ export const AiAssistantDrawer: React.FC = () => {
       armChatTimeout(CHAT_IDLE_TIMEOUT_MS);
       const fallbackRes = await fetch('/api/ai/chat', {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: requestBody,
         signal: controller.signal,
@@ -1968,7 +1973,7 @@ export const AiAssistantDrawer: React.FC = () => {
     try {
       const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: requestBody,
         signal: controller.signal,

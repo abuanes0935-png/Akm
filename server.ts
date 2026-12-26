@@ -241,7 +241,14 @@ function getAllowedRequestHosts(req: Request): Set<string> {
   if (appUrl) {
     try {
       const normalized = normalizeHost(new URL(appUrl).host);
-      if (normalized) hosts.add(normalized);
+      if (normalized) {
+        hosts.add(normalized);
+        if (normalized.startsWith('ais-dev-')) {
+          hosts.add(normalized.replace(/^ais-dev-/, 'ais-pre-'));
+        } else if (normalized.startsWith('ais-pre-')) {
+          hosts.add(normalized.replace(/^ais-pre-/, 'ais-dev-'));
+        }
+      }
     } catch {
       // Ignore malformed APP_URL
     }
@@ -258,24 +265,27 @@ function sameOriginMiddleware(req: Request, res: Response, next: NextFunction): 
     next();
     return;
   }
-  if (secFetchSite === 'cross-site') {
-    res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
-    return;
-  }
 
   const originHeader = req.headers.origin;
   if (typeof originHeader === 'string' && originHeader.trim() !== '') {
     try {
       const originHost = normalizeHost(new URL(originHeader).host);
       const allowedHosts = getAllowedRequestHosts(req);
-      if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
-        res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+      if (allowedHosts.size > 0 && allowedHosts.has(originHost)) {
+        next();
         return;
       }
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+      return;
     } catch {
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
       return;
     }
+  }
+
+  if (secFetchSite === 'cross-site') {
+    res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+    return;
   }
   next();
 }
