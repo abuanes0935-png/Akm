@@ -99,33 +99,64 @@ export interface LoadedShopWorkspace {
   settings: ShopSettings | null;
 }
 
-export async function syncAuthenticatedUser(user: User): Promise<void> {
+export function resolveUserEmail(user: User, fallbackEmail?: string): string {
+  const candidates = [
+    user.email,
+    ...(user.providerData?.map((p) => p?.email) ?? []),
+    fallbackEmail,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim().toLowerCase();
+    }
+  }
+  return '';
+}
+
+export async function syncAuthenticatedUser(user: User, fallbackEmail?: string): Promise<void> {
   const userPath = `users/${user.uid}`;
   const privatePath = `users/${user.uid}/private/profile`;
+  const userRef = doc(db, 'users', user.uid);
+  const resolvedEmail = resolveUserEmail(user, fallbackEmail);
+
+  let snap;
   try {
-    const userRef = doc(db, 'users', user.uid);
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) {
+    snap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  if (!snap.exists()) {
+    try {
       await setDoc(userRef, {
         uid: user.uid,
-        displayName: clampStr(user.displayName ?? user.email?.split('@')[0], 100, 'Shop Owner'),
+        displayName: clampStr(user.displayName ?? resolvedEmail.split('@')[0], 100, 'Shop Owner'),
         role: 'owner',
         activeBranchId: 'all',
         createdAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
     }
+  }
+
+  if (!resolvedEmail) {
+    return;
+  }
+
+  try {
     const privateRef = doc(db, 'users', user.uid, 'private', 'profile');
     await setDoc(
       privateRef,
       {
         ownerId: user.uid,
-        email: clampStr(user.email ?? '', 200, 'unknown@example.com'),
+        email: clampStr(resolvedEmail, 200),
         updatedAt: serverTimestamp(),
       },
       { merge: false }
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${userPath} / ${privatePath}`);
+    handleFirestoreError(error, OperationType.WRITE, privatePath);
   }
 }
 
@@ -212,7 +243,7 @@ export async function claimStaffInvite(
     if (!invite.active) {
       return { ok: false, errorCode: 'inactive', shopName: invite.shopName };
     }
-    const userEmail = (user.email ?? '').trim().toLowerCase();
+    const userEmail = resolveUserEmail(user);
     const expectedEmail = (invite.staffEmail ?? '').trim().toLowerCase();
     if (!userEmail || userEmail !== expectedEmail) {
       return {

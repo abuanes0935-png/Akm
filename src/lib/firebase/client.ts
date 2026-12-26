@@ -75,6 +75,8 @@ function createAuth(): Auth {
 export const db = createFirestore();
 export const auth = createAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.addScope('email');
+googleAuthProvider.addScope('profile');
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const signInWithGoogle = () =>

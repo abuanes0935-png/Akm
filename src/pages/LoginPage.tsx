@@ -16,6 +16,8 @@ export const LoginPage: React.FC = () => {
     loginWithGoogleAccount,
     loginAsDemoUser,
     pendingInviteCode,
+    cloudAuthError,
+    clearCloudAuthError,
   } = useShopStore();
   const t = translations[language];
   const lt = t.login;
@@ -183,6 +185,36 @@ export const LoginPage: React.FC = () => {
             <div className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
               <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
               <span>{t.invite.loginBanner}</span>
+            </div>
+          )}
+
+          {cloudAuthError && !authError && (
+            <div className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+              <p className="font-semibold">
+                {cloudAuthError.code === 'unverified_email'
+                  ? language === 'am'
+                    ? 'የተረጋገጠ ኢሜይል ያለው የ Google መለያ ያስፈልጋል'
+                    : 'A Google account with a verified email is required'
+                  : language === 'am'
+                  ? 'የዳታቤዝ ፈቃድ ስህተት ተፈጥሯል'
+                  : 'Database access permission error'}
+              </p>
+              <p className="leading-relaxed text-amber-900">
+                {cloudAuthError.code === 'unverified_email'
+                  ? language === 'am'
+                    ? 'የመረጡት መለያ ኢሜይሉን ወይም ማረጋገጫውን አላጋራም። እባክዎ ከታች "Sign in with Google" በመጫን የተረጋገጠ Gmail መለያዎን (ለምሳሌ safarimobigo5@gmail.com) ይምረጡ።'
+                    : 'The selected Google session did not include a verified email address. Please tap "Sign in with Google" and choose your verified Gmail account (e.g. safarimobigo5@gmail.com).'
+                  : language === 'am'
+                  ? 'እባክዎ ወጥተው በተፈቀደው የ Google መለያዎ እንደገና ይግቡ።'
+                  : 'Please sign out and sign back in with your authorized Google account.'}
+              </p>
+              <button
+                type="button"
+                onClick={clearCloudAuthError}
+                className="text-[11px] font-medium text-amber-900 underline hover:text-amber-950"
+              >
+                {language === 'am' ? 'ዝጋ' : 'Dismiss'}
+              </button>
             </div>
           )}
 

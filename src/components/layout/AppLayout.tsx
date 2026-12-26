@@ -110,6 +110,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     isLoadingData,
     inviteNotice,
     clearInviteNotice,
+    cloudAuthError,
+    clearCloudAuthError,
   } = useShopStore();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -436,6 +438,42 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+            </div>
+          )}
+
+          {cloudAuthError && (
+            <div className="mb-4 flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                {cloudAuthError.code === 'unverified_email'
+                  ? isAm
+                    ? 'የመረጡት የ Google መለያ የተረጋገጠ ኢሜይል የለውም። እባክዎ ወጥተው በተረጋገጠ Gmail መለያዎ እንደገና ይግቡ።'
+                    : 'Your Google account does not have a verified email. Please sign out and sign in with a verified Gmail account.'
+                  : cloudAuthError.code === 'permission_denied'
+                  ? isAm
+                    ? 'የዳታቤዝ መረጃዎን ለመጫን ፈቃድ አልተገኘም። እባክዎ ወጥተው በተረጋገጠው የ Google መለያዎ እንደገና ይግቡ።'
+                    : 'Could not access your cloud shop workspace due to permissions. Please sign out and sign in again with your verified Google account.'
+                  : isAm
+                  ? 'የዳታቤዝ መረጃን መጫን አልተቻለም። እባክዎ ኢንተርኔት ግንኙነትዎን ያረጋግጡ ወይም እንደገና ይግቡ።'
+                  : 'Could not load your cloud workspace. Please check your connection or sign in again.'}
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 py-1.5 font-medium text-red-900 hover:bg-red-100"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {isAm ? 'መለያ ቀይር' : 'Switch account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearCloudAuthError}
+                  aria-label={isAm ? 'ማሳወቂያውን ዝጋ' : 'Dismiss notification'}
+                  className="rounded-lg p-1 hover:bg-black/5"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

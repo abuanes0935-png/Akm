@@ -45,6 +45,7 @@ import {
   generateInviteCode,
   initializeStarterWorkspace,
   loadShopWorkspace,
+  resolveUserEmail,
   resolveWorkspaceAccess,
   saveShopSettingsDoc,
   syncAuthenticatedUser,
@@ -221,6 +222,8 @@ interface ShopStoreValue {
     detail?: string;
   } | null;
   clearInviteNotice: () => void;
+  cloudAuthError: { code: 'unverified_email' | 'permission_denied' | 'load_failed' } | null;
+  clearCloudAuthError: () => void;
   workspaceOwnerId: string | null;
   settings: ShopSettings;
   updateSettings: (partial: Partial<ShopSettings>) => Promise<void>;
@@ -273,6 +276,9 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     type: 'success' | 'error';
     code: string;
     detail?: string;
+  } | null>(null);
+  const [cloudAuthError, setCloudAuthError] = useState<{
+    code: 'unverified_email' | 'permission_denied' | 'load_failed';
   } | null>(null);
   const [persistenceMode, setPersistenceMode] = useState<'firebase' | 'demo'>('demo');
   const [language, setLanguageState] = useState<Language>(() => readInitialLanguage());
@@ -347,10 +353,11 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [users, setUsers] = useState<AppUser[]>(DEMO_USERS);
   const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SHOP_SETTINGS);
 
-  const loadCloudWorkspace = async (user: User) => {
+  const loadCloudWorkspace = async (user: User, fallbackEmail?: string) => {
     setIsLoadingData(true);
     try {
-      await syncAuthenticatedUser(user);
+      const resolvedEmail = resolveUserEmail(user, fallbackEmail);
+      await syncAuthenticatedUser(user, resolvedEmail);
 
       let inviteToClaim: string | null = null;
       try {
@@ -414,8 +421,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           : [
               {
                 id: user.uid,
-                name: user.displayName ?? user.email?.split('@')[0] ?? 'Shop Owner',
-                email: user.email ?? '',
+                name: user.displayName ?? resolvedEmail.split('@')[0] ?? 'Shop Owner',
+                email: resolvedEmail,
                 role: 'owner',
                 branchId: loaded.branches[0]?.id ?? 'all',
                 active: true,
@@ -456,18 +463,58 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         window.clearTimeout(fallbackTimer);
         setAuthReady(true);
         try {
-          setFirebaseUser(user);
           if (user) {
+            let activeAuthUser: User = user;
+            let tokenVerified: boolean | null = user.emailVerified ? true : null;
+            let claimEmail = '';
+            try {
+              if (!user.emailVerified || !resolveUserEmail(user)) {
+                await user.reload();
+                activeAuthUser = auth.currentUser ?? user;
+                await activeAuthUser.getIdToken(true);
+              }
+              const tokenResult = await activeAuthUser.getIdTokenResult();
+              tokenVerified = tokenResult.claims.email_verified === true;
+              if (typeof tokenResult.claims.email === 'string') {
+                claimEmail = tokenResult.claims.email;
+              }
+            } catch {
+              // Offline or transient token refresh failure; keep existing state
+              tokenVerified = activeAuthUser.emailVerified ? true : null;
+            }
+
+            if (tokenVerified === false) {
+              setCloudAuthError({ code: 'unverified_email' });
+              setFirebaseUser(null);
+              setWorkspaceOwnerId(null);
+              setJoinedMemberProfile(null);
+              setPersistenceMode('demo');
+              setIsAuthenticated(false);
+              setCurrentPageState('login');
+              await logOutFirebase().catch(() => {});
+              return;
+            }
+
+            setCloudAuthError(null);
+            setFirebaseUser(activeAuthUser);
             setPersistenceMode('firebase');
             setIsAuthenticated(true);
             setCurrentPageState((prev) => (prev === 'login' ? 'dashboard' : prev));
-            await loadCloudWorkspace(user);
+            await loadCloudWorkspace(activeAuthUser, claimEmail || undefined);
           } else {
+            setFirebaseUser(null);
             clearWorkspaceToken();
             setPersistenceMode('demo');
           }
         } catch (error) {
           console.error('Failed to load cloud workspace:', error);
+          const msg = error instanceof Error ? error.message.toLowerCase() : '';
+          setCloudAuthError({
+            code:
+              msg.includes('permission') || msg.includes('insufficient')
+                ? 'permission_denied'
+                : 'load_failed',
+          });
         }
       },
       (error) => {
@@ -510,6 +557,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [persistenceMode, firebaseUser, joinedMemberProfile, users, activeUserId, branches, language]);
 
   const loginWithGoogleAccount = async (): Promise<{ ok: boolean; error?: string }> => {
+    setCloudAuthError(null);
     try {
       await signInWithGoogle();
       return { ok: true };
@@ -520,6 +568,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const loginAsDemoUser = (userId: string, branchId?: string) => {
+    setCloudAuthError(null);
     setPersistenceMode('demo');
     setWorkspaceOwnerId(null);
     setJoinedMemberProfile(null);
@@ -534,6 +583,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const logout = async () => {
+    setCloudAuthError(null);
     clearWorkspaceToken();
     if (firebaseUser) {
       await logOutFirebase();
@@ -1308,6 +1358,7 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const clearInviteNotice = () => setInviteNotice(null);
+  const clearCloudAuthError = () => setCloudAuthError(null);
 
   const updateSettings = async (partial: Partial<ShopSettings>) => {
     const next = { ...settings, ...partial, enforceUniqueImei: true };
@@ -1407,6 +1458,8 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         pendingInviteCode,
         inviteNotice,
         clearInviteNotice,
+        cloudAuthError,
+        clearCloudAuthError,
         workspaceOwnerId,
         settings,
         updateSettings,

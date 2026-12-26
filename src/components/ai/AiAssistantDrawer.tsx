@@ -808,7 +808,7 @@ export const AiAssistantDrawer: React.FC = () => {
       msgId: string,
       text: string,
       token: number,
-      reason: 'quota' | 'offline' | 'bad_request' | 'auth' | 'session' | 'unavailable',
+      reason: 'quota' | 'offline' | 'bad_request' | 'auth' | 'session' | 'no_backend' | 'unavailable',
       retryAfter?: string
     ) => {
       if (playbackTokenRef.current !== token) return;
@@ -823,6 +823,10 @@ export const AiAssistantDrawer: React.FC = () => {
           ? isAm
             ? 'ከመስመር ውጭ ስለሆኑ በመሣሪያዎ ድምጽ እየተነበበ ነው።'
             : 'Offline — playing with your device voice.'
+          : reason === 'no_backend'
+          ? isAm
+            ? 'ይህ አድራሻ የAI ድምጽ ሰርቨር (backend) ስለሌለው በመሣሪያዎ ድምጽ እየተነበበ ነው።'
+            : 'Playing with your device voice (AI voice server not found on this host).'
           : reason === 'session'
           ? isAm
             ? `የመግቢያ ክፍለ ጊዜዎ ታድሷል${tag}። ለጊዜው በመሣሪያዎ ድምጽ እየተነበበ ነው — ዋናውን ድምጽ ለመመለስ "አድስ" ይጫኑ።`
@@ -833,7 +837,13 @@ export const AiAssistantDrawer: React.FC = () => {
         return;
       }
 
-      if (reason === 'session') {
+      if (reason === 'no_backend') {
+        setVoiceError(
+          isAm
+            ? 'ይህ የታተመ አድራሻ የAI ድምጽ ሰርቨርን (/api/ai/tts) አላስነሳም (404)። ሙሉው backend ሰርቨር መስራቱን ያረጋግጡ።'
+            : 'The AI voice server (/api/ai/tts) is not running on this host (404).'
+        );
+      } else if (reason === 'session') {
         setVoiceError(
           isAm
             ? `የመግቢያ ክፍለ ጊዜዎ ታድሷል${tag}፤ ድምጹ እንዲሰራ እባክዎ ከጎን ያለውን "አድስ" ቁልፍ ይጫኑ።`
@@ -904,6 +914,10 @@ export const AiAssistantDrawer: React.FC = () => {
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.status === 404) {
+          handleTtsUnavailable(msgId, text, token, 'no_backend');
+          return;
+        }
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
           handleTtsUnavailable(
             msgId,
@@ -1045,6 +1059,10 @@ export const AiAssistantDrawer: React.FC = () => {
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.status === 404) {
+          handleTtsUnavailable(msgId, trimmed, token, 'no_backend');
+          return;
+        }
         if (contentType.includes('text/html') || (res.redirected && res.url.includes('__cookie_check'))) {
           handleTtsUnavailable(
             msgId,
@@ -1935,6 +1953,21 @@ export const AiAssistantDrawer: React.FC = () => {
       });
       if (controller.signal.aborted) return;
       const fallbackCt = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+      if (fallbackRes.status === 404) {
+        const localReply = buildLocalLiveReply(trimmed);
+        if (localReply !== buildPublicMobileShopReply(trimmed)) {
+          deliverAssistantReply(
+            `${localReply}\n${isAm ? '(ከአካባቢያዊ የሱቅ መረጃ)' : '(From local shop records)'}`
+          );
+        } else {
+          upsertReply(
+            isAm
+              ? 'ይህ አድራሻ የAI ሰርቨርን (/api/ai/chat) አላስነሳም (404)።'
+              : 'The AI assistant server (/api/ai/chat) is not running on this host (404).'
+          );
+        }
+        return;
+      }
       if (
         fallbackCt.includes('text/html') ||
         (fallbackRes.redirected && fallbackRes.url.includes('__cookie_check'))
