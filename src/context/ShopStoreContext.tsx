@@ -465,34 +465,18 @@ export const ShopStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         try {
           if (user) {
             let activeAuthUser: User = user;
-            let tokenVerified: boolean | null = user.emailVerified ? true : null;
             let claimEmail = '';
             try {
-              if (!user.emailVerified || !resolveUserEmail(user)) {
+              if (!resolveUserEmail(user)) {
                 await user.reload();
                 activeAuthUser = auth.currentUser ?? user;
-                await activeAuthUser.getIdToken(true);
               }
               const tokenResult = await activeAuthUser.getIdTokenResult();
-              tokenVerified = tokenResult.claims.email_verified === true;
               if (typeof tokenResult.claims.email === 'string') {
                 claimEmail = tokenResult.claims.email;
               }
             } catch {
-              // Offline or transient token refresh failure; keep existing state
-              tokenVerified = activeAuthUser.emailVerified ? true : null;
-            }
-
-            if (tokenVerified === false) {
-              setCloudAuthError({ code: 'unverified_email' });
-              setFirebaseUser(null);
-              setWorkspaceOwnerId(null);
-              setJoinedMemberProfile(null);
-              setPersistenceMode('demo');
-              setIsAuthenticated(false);
-              setCurrentPageState('login');
-              await logOutFirebase().catch(() => {});
-              return;
+              // Offline or transient token refresh failure; proceed with cached user state
             }
 
             setCloudAuthError(null);

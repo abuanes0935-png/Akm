@@ -30,11 +30,11 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isDocOwner(data) {
-      return isVerifiedUser() && data.ownerId == request.auth.uid;
+      return isSignedIn() && data.ownerId == request.auth.uid;
     }
 
     function isAdmin() {
@@ -52,7 +52,7 @@ service cloud.firestore {
     }
 
     function isWorkspaceAccess(ownerId) {
-      return isVerifiedUser() && (
+      return isSignedIn() && (
         ownerId == request.auth.uid ||
         isShopMember(ownerId) ||
         isAdmin()
@@ -61,6 +61,7 @@ service cloud.firestore {
 
     function canCheckImeiLock(lockId) {
       return lockId.matches('^' + request.auth.uid + '_[0-9]{15}$') || (
+        isVerifiedUser() &&
         exists(/databases/$(database)/documents/workspace_members/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.active == true &&
         lockId.matches('^' + get(/databases/$(database)/documents/workspace_members/$(request.auth.uid)).data.ownerId + '_[0-9]{15}$')
@@ -68,7 +69,7 @@ service cloud.firestore {
     }
 
     function isDocOwnerOrAdmin(ownerId) {
-      return isVerifiedUser() && (ownerId == request.auth.uid || isAdmin());
+      return isSignedIn() && (ownerId == request.auth.uid || isAdmin());
     }
 
     function isNonEmptyString(val, maxLen) {
@@ -374,7 +375,8 @@ service cloud.firestore {
     }
 
     function isValidInviteClaim(data, memberUid) {
-      return isOwner(memberUid) &&
+      return isVerifiedUser() &&
+        isOwner(memberUid) &&
         data.memberUid == memberUid &&
         data.active == true &&
         data.joinedAt == request.time &&
@@ -415,7 +417,7 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow get: if isValidId(adminUid) && ((isVerifiedUser() && request.auth.uid == adminUid) || isAdmin());
       allow list, write: if false;
     }
 
@@ -449,8 +451,8 @@ service cloud.firestore {
 
     match /branches/{branchId} {
       allow get: if isValidId(branchId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(branchId) && isVerifiedUser() && isValidBranch(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(branchId) && isSignedIn() && isValidBranch(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(branchId) && isValidBranch(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'city', 'address', 'isPrimary']);
@@ -459,8 +461,8 @@ service cloud.firestore {
 
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(categoryId) && isVerifiedUser() && isValidCategory(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(categoryId) && isSignedIn() && isValidCategory(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(categoryId) && isValidCategory(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAm', 'trackingType', 'description']);
@@ -469,8 +471,8 @@ service cloud.firestore {
 
     match /brands/{brandId} {
       allow get: if isValidId(brandId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(brandId) && isVerifiedUser() && isValidBrand(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(brandId) && isSignedIn() && isValidBrand(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(brandId) && isValidBrand(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'country', 'supportNote']);
@@ -479,8 +481,8 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow get: if isValidId(productId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(productId) && isVerifiedUser() && isValidProduct(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(productId) && isSignedIn() && isValidProduct(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(productId) && isValidProduct(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
@@ -497,8 +499,8 @@ service cloud.firestore {
 
     match /imei_units/{unitId} {
       allow get: if isValidId(unitId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(unitId) && isVerifiedUser() && isValidImeiUnit(incoming()) &&
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(unitId) && isSignedIn() && isValidImeiUnit(incoming()) &&
         incoming().addedAt == request.time &&
         exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
         get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == incoming().ownerId &&
@@ -523,12 +525,12 @@ service cloud.firestore {
     }
 
     match /imei_locks/{lockId} {
-      allow get: if isValidId(lockId) && isVerifiedUser() && (
+      allow get: if isValidId(lockId) && isSignedIn() && (
         (resource == null && canCheckImeiLock(lockId)) ||
         (resource != null && isWorkspaceAccess(existing().ownerId))
       );
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(lockId) && isVerifiedUser() && isValidImeiLock(incoming()) &&
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(lockId) && isSignedIn() && isValidImeiLock(incoming()) &&
         lockId == incoming().ownerId + '_' + incoming().imei &&
         incoming().createdAt == request.time;
       allow update: if false;
@@ -538,8 +540,8 @@ service cloud.firestore {
 
     match /suppliers/{supplierId} {
       allow get: if isValidId(supplierId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(supplierId) && isVerifiedUser() && isValidSupplier(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(supplierId) && isSignedIn() && isValidSupplier(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(supplierId) && isValidSupplier(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactPerson', 'phone', 'email', 'city', 'balancePayable']);
@@ -549,8 +551,8 @@ service cloud.firestore {
 
     match /purchases/{purchaseId} {
       allow get: if isValidId(purchaseId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(purchaseId) && isVerifiedUser() && isValidPurchaseOrder(incoming()) &&
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(purchaseId) && isSignedIn() && isValidPurchaseOrder(incoming()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/suppliers/$(incoming().supplierId)) &&
         get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerId == incoming().ownerId;
@@ -561,8 +563,8 @@ service cloud.firestore {
 
     match /customers/{customerId} {
       allow get: if isValidId(customerId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(customerId) && isVerifiedUser() && isValidCustomer(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(customerId) && isSignedIn() && isValidCustomer(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(customerId) && isValidCustomer(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
@@ -575,8 +577,8 @@ service cloud.firestore {
 
     match /sales/{saleId} {
       allow get: if isValidId(saleId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(saleId) && isVerifiedUser() && isValidSale(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(saleId) && isSignedIn() && isValidSale(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(saleId) && isValidSale(incoming()) && isAdmin() &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(saleId) && isAdmin();
@@ -584,8 +586,8 @@ service cloud.firestore {
 
     match /credit_payments/{paymentId} {
       allow get: if isValidId(paymentId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(paymentId) && isVerifiedUser() && isValidCreditPayment(incoming()) &&
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(paymentId) && isSignedIn() && isValidCreditPayment(incoming()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
         get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerId == incoming().ownerId;
@@ -595,8 +597,8 @@ service cloud.firestore {
 
     match /warranties/{claimId} {
       allow get: if isValidId(claimId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(claimId) && isVerifiedUser() && isValidWarrantyClaim(incoming()) &&
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(claimId) && isSignedIn() && isValidWarrantyClaim(incoming()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
         get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerId == incoming().ownerId &&
@@ -612,8 +614,8 @@ service cloud.firestore {
 
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(expenseId) && isVerifiedUser() && isValidExpense(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(expenseId) && isSignedIn() && isValidExpense(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(expenseId) && isValidExpense(incoming()) && isWorkspaceAccess(existing().ownerId) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (
           isAdmin() ||
@@ -624,8 +626,8 @@ service cloud.firestore {
 
     match /staff_members/{staffId} {
       allow get: if isValidId(staffId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(staffId) && isVerifiedUser() && isValidStaffMember(incoming()) && incoming().createdAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(staffId) && isSignedIn() && isValidStaffMember(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(staffId) && isValidStaffMember(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'branchId', 'name', 'email', 'inviteCode']);
@@ -634,8 +636,8 @@ service cloud.firestore {
 
     match /staff_invites/{inviteCode} {
       allow get: if isValidId(inviteCode) && isVerifiedUser();
-      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(inviteCode) && isVerifiedUser() && isValidStaffInvite(incoming()) &&
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(inviteCode) && isSignedIn() && isValidStaffInvite(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if isValidId(inviteCode) && isValidStaffInvite(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().staffId == existing().staffId &&
@@ -645,10 +647,10 @@ service cloud.firestore {
     }
 
     match /workspace_members/{memberUid} {
-      allow get: if isValidId(memberUid) && isVerifiedUser() && (
+      allow get: if isValidId(memberUid) && isSignedIn() && (
         isOwner(memberUid) || isDocOwner(existing()) || isAdmin()
       );
-      allow list: if isVerifiedUser() && (
+      allow list: if isSignedIn() && (
         existing().ownerId == request.auth.uid ||
         existing().memberUid == request.auth.uid ||
         isAdmin()
@@ -670,8 +672,8 @@ service cloud.firestore {
 
     match /shop_settings/{settingsId} {
       allow get: if isValidId(settingsId) && isWorkspaceAccess(existing().ownerId);
-      allow list: if isVerifiedUser() && isWorkspaceAccess(existing().ownerId);
-      allow create: if isValidId(settingsId) && isVerifiedUser() && isValidShopSettings(incoming()) && incoming().updatedAt == request.time;
+      allow list: if isSignedIn() && isWorkspaceAccess(existing().ownerId);
+      allow create: if isValidId(settingsId) && isSignedIn() && isValidShopSettings(incoming()) && incoming().updatedAt == request.time;
       allow update: if isValidId(settingsId) && isValidShopSettings(incoming()) && (isDocOwner(existing()) || isAdmin()) &&
         incoming().ownerId == existing().ownerId && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
