@@ -839,11 +839,12 @@ export const AiAssistantDrawer: React.FC = () => {
 
       if (reason === 'no_backend') {
         const hostLabel = typeof window !== 'undefined' ? window.location.host : '';
-        const hostSuffix = hostLabel ? ` [${hostLabel}]` : '';
+        const meta = [hostLabel, retryAfter].filter(Boolean).join(', ');
+        const suffix = meta ? ` [${meta}]` : '';
         setVoiceError(
           isAm
-            ? `ይህ የታተመ አድራሻ${hostSuffix} የAI ድምጽ ሰርቨርን (/api/ai/tts) አላስነሳም (404)። ሙሉው backend ሰርቨር መስራቱን ያረጋግጡ።`
-            : `The AI voice server (/api/ai/tts) is not running on this host${hostSuffix} (404).`
+            ? `የAI ድምጽ ሰርቨር በዚህ አድራሻ${suffix} አይሰራም (404)። ጽሑፍ መልሶች ግን ከሱቅዎ መረጃ ይሰራሉ፤ ሙሉ AI ድምጽ ለመስማት የ backend ሰርቨር ያለበትን አድራሻ ይጠቀሙ።`
+            : `AI voice server is not active on this link${suffix} (404). Text replies still work from your live shop data; open the full-server link for AI voice.`
         );
       } else if (reason === 'session') {
         setVoiceError(
@@ -921,7 +922,17 @@ export const AiAssistantDrawer: React.FC = () => {
           return;
         }
         if (res.status === 404) {
-          handleTtsUnavailable(msgId, text, token, 'no_backend');
+          let healthTag = 'health:?';
+          try {
+            const hRes = await withTimeout(
+              fetch('/api/health', { method: 'GET', credentials: 'include' }),
+              3000
+            );
+            healthTag = hRes ? `health:${hRes.status}` : 'health:timeout';
+          } catch {
+            healthTag = 'health:err';
+          }
+          handleTtsUnavailable(msgId, text, token, 'no_backend', healthTag);
           return;
         }
         if (contentType.includes('text/html')) {
